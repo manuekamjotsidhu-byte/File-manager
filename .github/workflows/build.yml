@@ -1,0 +1,32 @@
+name: Build CoreFiles APK
+
+on: [push]
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: "temurin"
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+      - name: Build Debug APK
+        run: gradle assembleDebug --no-daemon
+      - name: Upload APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: CoreFiles-2026.1.0-debug.apk
+          path: app/build/outputs/apk/debug/app-debug.apk
+      - name: Publish Direct APK Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest
+          name: CoreFiles 2026 (Latest)
+          files: app/build/outputs/apk/debug/app-debug.apk
