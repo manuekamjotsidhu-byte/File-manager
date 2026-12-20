@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+
+<!--
+  ~ Copyright (c) 2018 Hai Zhang <dreaming.in.code.zh@gmail.com>
+  ~ All Rights Reserved.
+  ~ Restyled with warm charcoal & terracotta Claude-inspired palette.
+  -->
+
+<resources>
+
+    <color name="system_window_scrim">@color/system_window_scrim_dark</color>
+
+    <color name="color_primary_dark_black">@color/system_window_scrim_dark_black</color>
+
+    <color name="color_primary">@color/color_primary_dark</color>
+
+    <color name="color_surface">@color/color_surface_dark</color>
+
+    <color name="activity_icon_tint">#A6A49B</color>
+
+    <!-- Restrained dark-mode editorial file icons (antislop Claude palette) -->
+    <color name="file_icon_light_blue">#8EB0CC</color>
+    <color name="file_icon_blue">#7FA2C0</color>
+    <color name="file_icon_cyan">#7CB0B4</color>
+    <color name="file_icon_light_green">#8CB592</color>
+    <color name="file_icon_green">#7CA882</color>
+    <color name="file_icon_deep_green">#689670</color>
+    <color name="file_icon_grey">#9E9C92</color>
+    <color name="file_icon_orange">#D97757</color>
+    <color name="file_icon_purple">#A689AD</color>
+    <color name="file_icon_red">#D9786A</color>
+    <color name="file_icon_deep_red">#CC6658</color>
+    <color name="file_icon_yellow">#D4AF63</color>
+</resources>
