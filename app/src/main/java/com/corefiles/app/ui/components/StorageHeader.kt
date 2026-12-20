@@ -1,9 +1,7 @@
 package com.corefiles.app.ui.components
 
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
-import androidx.compose.foundation.Canvas
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -13,11 +11,11 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -35,18 +33,14 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.corefiles.app.data.FileRepository
+import com.corefiles.app.data.NativeCore
 import com.corefiles.app.data.StorageStats
 import com.corefiles.app.ui.theme.CoreColors
 
@@ -58,19 +52,17 @@ fun StorageDashboardCard(
     onQuickJump: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val animatedFraction by animateFloatAsState(
+    val pct by animateFloatAsState(
         targetValue = stats.usedFraction,
-        animationSpec = spring(dampingRatio = Spring.DampingRatioLowBouncy, stiffness = Spring.StiffnessLow),
-        label = "storageRing"
+        animationSpec = tween(durationMillis = 280),
+        label = "storageBar"
     )
-    val percent = (animatedFraction * 100).toInt()
 
     val quickLocations = listOf(
         QuickLocation("Home", "", Icons.Rounded.Home, CoreColors.Terracotta),
         QuickLocation("Downloads", "Download", Icons.Rounded.Download, CoreColors.Sage),
         QuickLocation("Docs", "Documents", Icons.Rounded.Description, CoreColors.Steel),
         QuickLocation("Pictures", "Pictures", Icons.Rounded.Image, CoreColors.Plum),
-        QuickLocation("DCIM", "DCIM", Icons.Rounded.Image, CoreColors.Ochre),
         QuickLocation("Music", "Music", Icons.Rounded.MusicNote, CoreColors.Terracotta),
         QuickLocation("Archives", "Download", Icons.Rounded.FolderZip, CoreColors.Ochre)
     )
@@ -78,113 +70,78 @@ fun StorageDashboardCard(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(22.dp))
-            .background(
-                Brush.linearGradient(
-                    listOf(Color(0xFF151820), Color(0xFF101217))
-                )
-            )
-            .border(1.dp, CoreColors.Border, RoundedCornerShape(22.dp))
-            .padding(16.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .background(CoreColors.Surface)
+            .border(1.dp, CoreColors.Border, RoundedCornerShape(14.dp))
+            .padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.Bottom
         ) {
-            Box(
-                modifier = Modifier.size(64.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Canvas(modifier = Modifier.size(64.dp)) {
-                    val stroke = 7.dp.toPx()
-                    val pad = stroke / 2f
-                    val arcSize = Size(size.width - stroke, size.height - stroke)
-                    drawArc(
-                        color = Color(0x1FFFFFFF),
-                        startAngle = -90f,
-                        sweepAngle = 360f,
-                        useCenter = false,
-                        topLeft = Offset(pad, pad),
-                        size = arcSize,
-                        style = Stroke(stroke, cap = StrokeCap.Round)
-                    )
-                    drawArc(
-                        brush = Brush.sweepGradient(
-                            listOf(CoreColors.Terracotta, CoreColors.Ochre, CoreColors.Terracotta)
-                        ),
-                        startAngle = -90f,
-                        sweepAngle = 360f * animatedFraction,
-                        useCenter = false,
-                        topLeft = Offset(pad, pad),
-                        size = arcSize,
-                        style = Stroke(stroke, cap = StrokeCap.Round)
-                    )
-                }
+            Column {
                 Text(
-                    text = "$percent%",
-                    style = MaterialTheme.typography.labelMedium.copy(
-                        color = CoreColors.TextPrimary,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 12.sp
-                    )
-                )
-            }
-
-            Spacer(Modifier.width(16.dp))
-
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = "INTERNAL STORAGE",
-                    style = MaterialTheme.typography.labelSmall.copy(
-                        color = CoreColors.Terracotta,
-                        letterSpacing = 1.2.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                )
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    text = "${FileRepository.formatSize(stats.freeBytes)} free",
-                    style = MaterialTheme.typography.headlineSmall.copy(fontSize = 20.sp)
+                    "INTERNAL STORAGE",
+                    style = MaterialTheme.typography.labelSmall.copy(color = CoreColors.TextMuted, letterSpacing = 0.8.sp)
                 )
                 Spacer(Modifier.height(2.dp))
                 Text(
-                    text = "${FileRepository.formatSize(stats.usedBytes)} / ${FileRepository.formatSize(stats.totalBytes)} used",
-                    style = MaterialTheme.typography.labelMedium.copy(fontFamily = FontFamily.Monospace)
+                    "${FileRepository.formatSize(stats.freeBytes)} free",
+                    style = MaterialTheme.typography.headlineSmall.copy(fontSize = 19.sp)
                 )
             }
+            Text(
+                "${(pct * 100).toInt()}% · ${NativeCore.label()}",
+                style = MaterialTheme.typography.labelSmall.copy(color = CoreColors.Terracotta, fontFamily = FontFamily.Monospace)
+            )
         }
 
-        Spacer(Modifier.height(14.dp))
-
-        Row(
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                .height(6.dp)
+                .clip(RoundedCornerShape(3.dp))
+                .background(CoreColors.SurfaceHighlight)
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth(pct.coerceIn(0.02f, 1f))
+                    .fillMaxHeight()
+                    .clip(RoundedCornerShape(3.dp))
+                    .background(CoreColors.Terracotta)
+            )
+        }
+
+        Text(
+            "${FileRepository.formatSize(stats.usedBytes)} used of ${FileRepository.formatSize(stats.totalBytes)}",
+            style = MaterialTheme.typography.labelMedium
+        )
+
+        Row(
+            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             quickLocations.forEach { loc ->
                 Row(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(CoreColors.SurfaceHighlight)
-                        .border(1.dp, CoreColors.Border, RoundedCornerShape(12.dp))
+                        .clip(RoundedCornerShape(9.dp))
+                        .background(CoreColors.SurfaceElevated)
+                        .border(1.dp, CoreColors.Border, RoundedCornerShape(9.dp))
                         .clickable { onQuickJump(loc.subPath) }
-                        .padding(horizontal = 11.dp, vertical = 7.dp),
+                        .padding(horizontal = 9.dp, vertical = 5.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
-                    Icon(
-                        imageVector = loc.icon,
-                        contentDescription = null,
-                        tint = loc.tint,
-                        modifier = Modifier.size(15.dp)
-                    )
+                    Icon(loc.icon, contentDescription = null, tint = loc.tint, modifier = Modifier.size(13.dp))
                     Text(
-                        text = loc.label,
-                        style = MaterialTheme.typography.labelMedium.copy(
+                        loc.label,
+                        style = MaterialTheme.typography.labelSmall.copy(
                             color = CoreColors.TextPrimary,
                             fontFamily = FontFamily.SansSerif,
-                            fontSize = 12.sp
+                            fontWeight = FontWeight.Medium,
+                            fontSize = 11.5.sp
                         )
                     )
                 }

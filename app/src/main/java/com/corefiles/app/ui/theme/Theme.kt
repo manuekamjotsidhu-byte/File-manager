@@ -11,29 +11,29 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 
 object CoreColors {
-    val Bg = Color(0xFF090A0D)
-    val Surface = Color(0xFF111318)
-    val SurfaceElevated = Color(0xFF181B22)
-    val SurfaceHighlight = Color(0xFF20242E)
-    val Border = Color(0x1FFFFFFF)
-    val BorderStrong = Color(0x33FFFFFF)
+    val Bg = Color(0xFF111110)
+    val Surface = Color(0xFF181816)
+    val SurfaceElevated = Color(0xFF201F1C)
+    val SurfaceHighlight = Color(0xFF272622)
+    val Border = Color(0xFF2E2D29)
+    val BorderStrong = Color(0xFF3E3C37)
 
     val TextPrimary = Color(0xFFFAF9F5)
-    val TextSecondary = Color(0xFF9C9A92)
-    val TextMuted = Color(0xFF6B6A64)
+    val TextSecondary = Color(0xFFA09D94)
+    val TextMuted = Color(0xFF6F6D66)
 
     val Terracotta = Color(0xFFD97757)
-    val TerracottaSoft = Color(0x28D97757)
-    val Sage = Color(0xFF4EBE86)
-    val SageSoft = Color(0x224EBE86)
-    val Steel = Color(0xFF6CA0D4)
-    val SteelSoft = Color(0x226CA0D4)
-    val Ochre = Color(0xFFE0AE56)
-    val OchreSoft = Color(0x22E0AE56)
-    val Plum = Color(0xFFA98AD4)
-    val PlumSoft = Color(0x22A98AD4)
-    val Danger = Color(0xFFE06C61)
-    val DangerSoft = Color(0x24E06C61)
+    val TerracottaSoft = Color(0x26D97757)
+    val Sage = Color(0xFF6CA57B)
+    val SageSoft = Color(0x1F6CA57B)
+    val Steel = Color(0xFF7FA3C4)
+    val SteelSoft = Color(0x1F7FA3C4)
+    val Ochre = Color(0xFFD4A857)
+    val OchreSoft = Color(0x1FD4A857)
+    val Plum = Color(0xFFA88EBA)
+    val PlumSoft = Color(0x1FA88EBA)
+    val Danger = Color(0xFFD97268)
+    val DangerSoft = Color(0x1FD97268)
 }
 
 private val CoreDarkScheme = darkColorScheme(
@@ -56,14 +56,14 @@ private val CoreTypography = Typography(
     headlineSmall = TextStyle(
         fontFamily = FontFamily.SansSerif,
         fontWeight = FontWeight.SemiBold,
-        fontSize = 22.sp,
-        letterSpacing = (-0.4).sp,
+        fontSize = 21.sp,
+        letterSpacing = (-0.3).sp,
         color = CoreColors.TextPrimary
     ),
     titleMedium = TextStyle(
         fontFamily = FontFamily.SansSerif,
-        fontWeight = FontWeight.SemiBold,
-        fontSize = 15.sp,
+        fontWeight = FontWeight.Medium,
+        fontSize = 14.5.sp,
         letterSpacing = (-0.1).sp,
         color = CoreColors.TextPrimary
     ),
@@ -77,7 +77,6 @@ private val CoreTypography = Typography(
         fontFamily = FontFamily.Monospace,
         fontWeight = FontWeight.Medium,
         fontSize = 11.sp,
-        letterSpacing = 0.2.sp,
         color = CoreColors.TextSecondary
     ),
     labelSmall = TextStyle(

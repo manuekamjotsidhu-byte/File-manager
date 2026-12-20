@@ -131,6 +131,7 @@ object FileRepository {
 
     private fun fastCopyFile(src: File, dst: File) {
         dst.parentFile?.mkdirs()
+        if (NativeCore.isLoaded && NativeCore.fastCopy(src.absolutePath, dst.absolutePath)) return
         FileInputStream(src).channel.use { inCh ->
             FileOutputStream(dst).channel.use { outCh ->
                 var pos = 0L

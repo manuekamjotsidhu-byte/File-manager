@@ -1,4 +1,4 @@
-name: Build CoreFiles APK
+name: Build CoreFiles Rust + Release APK
 
 on: [push]
 
@@ -14,13 +14,26 @@ jobs:
         with:
           distribution: "temurin"
           java-version: "17"
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+      - name: Install cargo-ndk & Android NDK
+        run: |
+          cargo install cargo-ndk --locked
+          echo "ANDROID_NDK_HOME=${ANDROID_NDK_LATEST_HOME}" >> "$GITHUB_ENV"
+      - name: Build Rust arm64-v8a core
+        working-directory: core_rs
+        run: |
+          set -o pipefail
+          cargo ndk -t arm64-v8a -o ../app/src/main/jniLibs build --release 2>&1 | tee ../build.log
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.9"
-      - name: Build Debug APK
+      - name: Build Optimized Release APK (R8)
         run: |
           set -o pipefail
-          gradle assembleDebug --no-daemon 2>&1 | tee build.log
+          gradle assembleRelease --no-daemon 2>&1 | tee -a build.log
+          cp app/build/outputs/apk/release/app-release.apk app-debug.apk
       - name: Publish failure log
         if: failure()
         uses: softprops/action-gh-release@v2
@@ -28,14 +41,9 @@ jobs:
           tag_name: build-log
           name: Build Log
           files: build.log
-      - name: Upload APK Artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: CoreFiles-2026.1.0-debug.apk
-          path: app/build/outputs/apk/debug/app-debug.apk
       - name: Publish Direct APK Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: latest
-          name: CoreFiles 2026 (Latest)
-          files: app/build/outputs/apk/debug/app-debug.apk
+          name: CoreFiles 2026 Rust (Latest)
+          files: app-debug.apk
