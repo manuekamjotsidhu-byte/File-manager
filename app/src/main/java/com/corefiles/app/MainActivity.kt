@@ -905,11 +905,11 @@ private fun ActionIcon(icon: ImageVector, contentDescription: String, tint: Colo
 private fun BreadcrumbRow(rootDir: File, currentDir: File, onJump: (File) -> Unit) {
     val segments = remember(currentDir.absolutePath) {
         val list = mutableListOf<Pair<String, File>>()
-        val rel = currentDir.absolutePath.removePrefix(rootDir.absolutePath).trimStart(/)
+        val rel = currentDir.absolutePath.removePrefix(rootDir.absolutePath).trimStart('/')
         list.add("Storage" to rootDir)
         if (rel.isNotEmpty()) {
             var acc = rootDir
-            for (part in rel.split(/)) {
+            for (part in rel.split('/')) {
                 acc = File(acc, part)
                 list.add(part to acc)
             }
