@@ -12,6 +12,7 @@ import java.io.FileOutputStream
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.zip.Deflater
 import java.util.zip.GZIPInputStream
 import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
@@ -128,6 +129,32 @@ object FileRepository {
         }
     }
 
+    private fun fastCopyFile(src: File, dst: File) {
+        dst.parentFile?.mkdirs()
+        FileInputStream(src).channel.use { inCh ->
+            FileOutputStream(dst).channel.use { outCh ->
+                var pos = 0L
+                val size = inCh.size()
+                while (pos < size) {
+                    val transferred = inCh.transferTo(pos, (size - pos).coerceAtMost(8L * 1024L * 1024L), outCh)
+                    if (transferred <= 0L) break
+                    pos += transferred
+                }
+            }
+        }
+    }
+
+    private fun fastCopyRecursive(src: File, dst: File) {
+        if (src.isDirectory) {
+            dst.mkdirs()
+            src.listFiles()?.forEach { child ->
+                fastCopyRecursive(child, File(dst, child.name))
+            }
+        } else {
+            fastCopyFile(src, dst)
+        }
+    }
+
     suspend fun copyOrMove(sources: List<File>, destDir: File, move: Boolean): Result<Int> =
         withContext(Dispatchers.IO) {
             runCatching {
@@ -140,10 +167,10 @@ object FileRepository {
                         continue
                     }
                     if (src.isDirectory) {
-                        src.copyRecursively(target, overwrite = false)
+                        fastCopyRecursive(src, target)
                         if (move) src.deleteRecursively()
                     } else {
-                        src.copyTo(target, overwrite = false)
+                        fastCopyFile(src, target)
                         if (move) src.delete()
                     }
                     count++
@@ -155,7 +182,7 @@ object FileRepository {
     suspend fun createZip(sources: List<File>, destZip: File): Result<File> =
         withContext(Dispatchers.IO) {
             runCatching {
-                ZipOutputStream(BufferedOutputStream(FileOutputStream(destZip))).use { zos ->
+                ZipOutputStream(BufferedOutputStream(FileOutputStream(destZip), 65536)).apply { setLevel(Deflater.BEST_SPEED) }.use { zos ->
                     for (src in sources) {
                         addToZip(zos, src, src.name)
                     }
@@ -177,7 +204,7 @@ object FileRepository {
             }
         } else {
             zos.putNextEntry(ZipEntry(entryName))
-            BufferedInputStream(FileInputStream(file)).use { it.copyTo(zos, 16384) }
+            BufferedInputStream(FileInputStream(file), 65536).use { it.copyTo(zos, 65536) }
             zos.closeEntry()
         }
     }
@@ -215,8 +242,8 @@ object FileRepository {
                             } else {
                                 outFile.parentFile?.mkdirs()
                                 zf.getInputStream(entry).use { input ->
-                                    BufferedOutputStream(FileOutputStream(outFile)).use { output ->
-                                        input.copyTo(output, 16384)
+                                    BufferedOutputStream(FileOutputStream(outFile), 65536).use { output ->
+                                        input.copyTo(output, 65536)
                                     }
                                 }
                                 extracted++
@@ -227,8 +254,8 @@ object FileRepository {
                     val outName = archive.name.removeSuffix(".gz").ifBlank { "extracted" }
                     val outFile = File(destDir, outName)
                     GZIPInputStream(BufferedInputStream(FileInputStream(archive))).use { input ->
-                        BufferedOutputStream(FileOutputStream(outFile)).use { output ->
-                            input.copyTo(output, 16384)
+                        BufferedOutputStream(FileOutputStream(outFile), 65536).use { output ->
+                            input.copyTo(output, 65536)
                         }
                     }
                     extracted = 1
