@@ -121,7 +121,7 @@ fun FileRowCard(
                 )
                 Spacer(Modifier.height(2.dp))
                 val meta = if (item.isDirectory) {
-                    "${item.childCount} items · ${FileRepository.formatDate(item.lastModified)}"
+                    "${if (item.childCount == 1) "1 item" else if (item.childCount == 1) "1 item" else "${item.childCount} items"} · ${FileRepository.formatDate(item.lastModified)}"
                 } else {
                     "${FileRepository.formatSize(item.sizeBytes)} · ${FileRepository.formatDate(item.lastModified)}"
                 }
@@ -184,7 +184,7 @@ fun FileGridCard(
         }
         Text(item.name, style = MaterialTheme.typography.titleMedium.copy(fontSize = 13.sp), maxLines = 2, overflow = TextOverflow.Ellipsis)
         Text(
-            if (item.isDirectory) "${item.childCount} items" else FileRepository.formatSize(item.sizeBytes),
+            if (item.isDirectory) if (item.childCount == 1) "1 item" else "${item.childCount} items" else FileRepository.formatSize(item.sizeBytes),
             style = MaterialTheme.typography.labelSmall.copy(color = CoreColors.TextMuted)
         )
     }

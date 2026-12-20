@@ -65,45 +65,52 @@ fun ToolsHubScreen(
     onRestoreTrash: (FileItem) -> Unit,
     onOpenArchiveBrowse: () -> Unit
 ) {
+    val trashLabel = when (trashCount) {
+        0 -> "Empty"
+        1 -> "1 item"
+        else -> "$trashCount items"
+    }
+
     LazyColumn(
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 24.dp),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
         modifier = Modifier.fillMaxSize()
     ) {
         item {
-            Column(modifier = Modifier.padding(bottom = 4.dp)) {
-                Text("Tools", style = MaterialTheme.typography.headlineSmall.copy(fontSize = 23.sp))
-                Text("EDITOR · SCANNER · PDF · CLEANER · TRASH", style = MaterialTheme.typography.labelSmall.copy(color = CoreColors.TextMuted, letterSpacing = 1.sp))
-            }
+            Text(
+                "Tools",
+                style = MaterialTheme.typography.headlineSmall.copy(fontSize = 23.sp),
+                modifier = Modifier.padding(bottom = 4.dp)
+            )
         }
-        item { ToolCard("New Code / Text File", "Create & edit with syntax highlighting, wrap, find & line numbers", Icons.Rounded.Code, CoreColors.Steel, CoreColors.SteelSoft, false, onNewCodeFile) }
-        item { ToolCard("Document Scanner", "Capture page → contrast enhance → save PDF", Icons.Rounded.DocumentScanner, CoreColors.Terracotta, CoreColors.TerracottaSoft, false, onLaunchScanner) }
-        item { ToolCard("Documents & PDFs", "Full-screen zoomable PDF viewer & editable text files", Icons.Rounded.PictureAsPdf, CoreColors.Danger, CoreColors.DangerSoft, false, onOpenDocuments) }
+        item { ToolCard("New file", "Text, JSON, or code", Icons.Rounded.Code, CoreColors.Steel, CoreColors.SteelSoft, false, onNewCodeFile) }
+        item { ToolCard("Scan document", "Camera to PDF", Icons.Rounded.DocumentScanner, CoreColors.Terracotta, CoreColors.TerracottaSoft, false, onLaunchScanner) }
+        item { ToolCard("Documents", "PDF and text files", Icons.Rounded.PictureAsPdf, CoreColors.Danger, CoreColors.DangerSoft, false, onOpenDocuments) }
         item {
             ToolCard(
-                "Clean Up",
-                cleanupReport?.let { "${it.junkFiles.size} junk (${FileRepository.formatSize(it.junkBytes)}) · ${it.emptyFolders.size} empty folders" }
-                    ?: "Find junk, 0-byte, temp & large files (>50 MB)",
+                "Clean up",
+                cleanupReport?.let { "${it.junkFiles.size} temporary · ${it.emptyFolders.size} empty folders" }
+                    ?: "Temporary, empty, and large files",
                 Icons.Rounded.CleaningServices, CoreColors.Sage, CoreColors.SageSoft, activeTool == "cleanup"
             ) { onSelectTool("cleanup"); onRunCleanupScan() }
         }
-        item { ToolCard("Trash Folder", "$trashCount recoverable item(s)", Icons.Rounded.DeleteOutline, CoreColors.Danger, CoreColors.DangerSoft, activeTool == "trash") { onSelectTool(if (activeTool == "trash") null else "trash") } }
-        item { ToolCard("Archive Engine", "Inspect & extract ZIP/JAR/APK/GZ, fast BEST_SPEED ZIP", Icons.Rounded.FolderZip, CoreColors.Ochre, CoreColors.OchreSoft, false, onOpenArchiveBrowse) }
-        item { ToolCard("System Default Settings", "Registered for text, code, JSON, PDF, images & ZIPs", Icons.Rounded.AppSettingsAlt, CoreColors.TextSecondary, CoreColors.SurfaceHighlight, false, onOpenDefaultAppsSettings) }
+        item { ToolCard("Trash", trashLabel, Icons.Rounded.DeleteOutline, CoreColors.Danger, CoreColors.DangerSoft, activeTool == "trash") { onSelectTool(if (activeTool == "trash") null else "trash") } }
+        item { ToolCard("Archives", "Browse and extract ZIP", Icons.Rounded.FolderZip, CoreColors.Ochre, CoreColors.OchreSoft, false, onOpenArchiveBrowse) }
+        item { ToolCard("Default apps", "File associations", Icons.Rounded.AppSettingsAlt, CoreColors.TextSecondary, CoreColors.SurfaceHighlight, false, onOpenDefaultAppsSettings) }
 
         if (activeTool == "cleanup" && cleanupReport != null) {
             item {
                 Column(
-                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(CoreColors.Surface).border(1.dp, CoreColors.Border, RoundedCornerShape(10.dp)).padding(14.dp),
+                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(CoreColors.Surface).border(1.dp, CoreColors.Border, RoundedCornerShape(12.dp)).padding(14.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Text("Scan Results", style = MaterialTheme.typography.titleMedium)
-                    Text("Junk / 0-byte: ${cleanupReport.junkFiles.size} (${FileRepository.formatSize(cleanupReport.junkBytes)})", style = MaterialTheme.typography.labelMedium)
+                    Text("Scan summary", style = MaterialTheme.typography.titleMedium)
+                    Text("Temporary & empty files: ${cleanupReport.junkFiles.size} (${FileRepository.formatSize(cleanupReport.junkBytes)})", style = MaterialTheme.typography.labelMedium)
                     Text("Empty folders: ${cleanupReport.emptyFolders.size}", style = MaterialTheme.typography.labelMedium)
                     Text("Large files (>50 MB): ${cleanupReport.largeFiles.size} (${FileRepository.formatSize(cleanupReport.largeBytes)})", style = MaterialTheme.typography.labelMedium)
                     if (cleanupReport.junkFiles.isNotEmpty() || cleanupReport.emptyFolders.isNotEmpty()) {
                         Button(onClick = onCleanJunk, shape = RoundedCornerShape(8.dp), colors = ButtonDefaults.buttonColors(containerColor = CoreColors.Sage, contentColor = Color(0xFF0E1410)), modifier = Modifier.fillMaxWidth()) {
-                            Text("Clean Junk & Empty Folders", fontWeight = FontWeight.SemiBold)
+                            Text("Remove temporary & empty", fontWeight = FontWeight.SemiBold)
                         }
                     }
                 }
@@ -113,7 +120,7 @@ fun ToolsHubScreen(
         if (activeTool == "trash") {
             item {
                 Row(modifier = Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Text("Recoverable Items", style = MaterialTheme.typography.titleMedium)
+                    Text("Trash", style = MaterialTheme.typography.titleMedium)
                     if (trashItems.isNotEmpty()) {
                         Button(onClick = onEmptyTrash, shape = RoundedCornerShape(8.dp), colors = ButtonDefaults.buttonColors(containerColor = CoreColors.Danger, contentColor = Color(0xFF141010)), contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)) {
                             Icon(Icons.Rounded.DeleteForever, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -142,8 +149,8 @@ fun ToolsHubScreen(
 @Composable
 private fun ToolCard(title: String, subtitle: String, icon: ImageVector, tint: Color, bg: Color, active: Boolean, onClick: () -> Unit) {
     Row(
-        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(if (active) CoreColors.SurfaceElevated else CoreColors.Surface)
-            .border(1.dp, if (active) tint.copy(alpha = 0.6f) else CoreColors.Border, RoundedCornerShape(10.dp)).clickable { onClick() }.padding(12.dp),
+        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(if (active) CoreColors.SurfaceElevated else CoreColors.Surface)
+            .border(1.dp, if (active) tint.copy(alpha = 0.55f) else CoreColors.Border, RoundedCornerShape(12.dp)).clickable { onClick() }.padding(12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
@@ -151,7 +158,7 @@ private fun ToolCard(title: String, subtitle: String, icon: ImageVector, tint: C
             Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(20.dp))
         }
         Column(modifier = Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.titleMedium.copy(fontSize = 14.sp))
+            Text(title, style = MaterialTheme.typography.titleMedium.copy(fontSize = 14.5.sp))
             Spacer(Modifier.height(1.dp))
             Text(subtitle, style = MaterialTheme.typography.labelSmall.copy(color = CoreColors.TextMuted))
         }

@@ -40,7 +40,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.corefiles.app.data.FileRepository
-import com.corefiles.app.data.NativeCore
 import com.corefiles.app.data.StorageStats
 import com.corefiles.app.ui.theme.CoreColors
 
@@ -54,14 +53,14 @@ fun StorageDashboardCard(
 ) {
     val pct by animateFloatAsState(
         targetValue = stats.usedFraction,
-        animationSpec = tween(durationMillis = 280),
+        animationSpec = tween(durationMillis = 260),
         label = "storageBar"
     )
 
     val quickLocations = listOf(
         QuickLocation("Home", "", Icons.Rounded.Home, CoreColors.Terracotta),
         QuickLocation("Downloads", "Download", Icons.Rounded.Download, CoreColors.Sage),
-        QuickLocation("Docs", "Documents", Icons.Rounded.Description, CoreColors.Steel),
+        QuickLocation("Documents", "Documents", Icons.Rounded.Description, CoreColors.Steel),
         QuickLocation("Pictures", "Pictures", Icons.Rounded.Image, CoreColors.Plum),
         QuickLocation("Music", "Music", Icons.Rounded.MusicNote, CoreColors.Terracotta),
         QuickLocation("Archives", "Download", Icons.Rounded.FolderZip, CoreColors.Ochre)
@@ -73,7 +72,7 @@ fun StorageDashboardCard(
             .clip(RoundedCornerShape(14.dp))
             .background(CoreColors.Surface)
             .border(1.dp, CoreColors.Border, RoundedCornerShape(14.dp))
-            .padding(14.dp),
+            .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         Row(
@@ -83,25 +82,28 @@ fun StorageDashboardCard(
         ) {
             Column {
                 Text(
-                    "INTERNAL STORAGE",
-                    style = MaterialTheme.typography.labelSmall.copy(color = CoreColors.TextMuted, letterSpacing = 0.8.sp)
+                    "Storage",
+                    style = MaterialTheme.typography.labelMedium.copy(
+                        color = CoreColors.TextSecondary,
+                        fontFamily = FontFamily.SansSerif
+                    )
                 )
                 Spacer(Modifier.height(2.dp))
                 Text(
-                    "${FileRepository.formatSize(stats.freeBytes)} free",
+                    "${FileRepository.formatSize(stats.freeBytes)} available",
                     style = MaterialTheme.typography.headlineSmall.copy(fontSize = 19.sp)
                 )
             }
             Text(
-                "${(pct * 100).toInt()}% · ${NativeCore.label()}",
-                style = MaterialTheme.typography.labelSmall.copy(color = CoreColors.Terracotta, fontFamily = FontFamily.Monospace)
+                "${(pct * 100).toInt()}% used",
+                style = MaterialTheme.typography.labelMedium.copy(color = CoreColors.Terracotta)
             )
         }
 
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(6.dp)
+                .height(5.dp)
                 .clip(RoundedCornerShape(3.dp))
                 .background(CoreColors.SurfaceHighlight)
         ) {
@@ -115,8 +117,8 @@ fun StorageDashboardCard(
         }
 
         Text(
-            "${FileRepository.formatSize(stats.usedBytes)} used of ${FileRepository.formatSize(stats.totalBytes)}",
-            style = MaterialTheme.typography.labelMedium
+            "${FileRepository.formatSize(stats.usedBytes)} of ${FileRepository.formatSize(stats.totalBytes)}",
+            style = MaterialTheme.typography.labelSmall.copy(color = CoreColors.TextMuted)
         )
 
         Row(
@@ -126,11 +128,11 @@ fun StorageDashboardCard(
             quickLocations.forEach { loc ->
                 Row(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(9.dp))
+                        .clip(RoundedCornerShape(8.dp))
                         .background(CoreColors.SurfaceElevated)
-                        .border(1.dp, CoreColors.Border, RoundedCornerShape(9.dp))
+                        .border(1.dp, CoreColors.Border, RoundedCornerShape(8.dp))
                         .clickable { onQuickJump(loc.subPath) }
-                        .padding(horizontal = 9.dp, vertical = 5.dp),
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {

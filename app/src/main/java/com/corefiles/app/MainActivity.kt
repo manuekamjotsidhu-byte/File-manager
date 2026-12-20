@@ -82,6 +82,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.Snackbar
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -236,11 +237,9 @@ private fun PermissionOnboardingScreen(onGrant: () -> Unit) {
         }
         Spacer(Modifier.height(18.dp))
         Text("CoreFiles", style = MaterialTheme.typography.headlineSmall.copy(fontSize = 26.sp))
-        Spacer(Modifier.height(4.dp))
-        Text("RUST CORE · EDITOR · PDF · ARCHIVES", style = MaterialTheme.typography.labelSmall.copy(color = CoreColors.Terracotta, letterSpacing = 1.2.sp))
         Spacer(Modifier.height(14.dp))
         Text(
-            "Grant All Files Access to browse storage, edit code & config files, scan & view PDFs, and manage archives.",
+            "Allow storage access to browse files, edit text and code, view PDFs, and manage archives.",
             style = MaterialTheme.typography.bodyMedium.copy(color = CoreColors.TextSecondary)
         )
         Spacer(Modifier.height(24.dp))
@@ -249,7 +248,7 @@ private fun PermissionOnboardingScreen(onGrant: () -> Unit) {
             shape = RoundedCornerShape(10.dp),
             colors = ButtonDefaults.buttonColors(containerColor = CoreColors.Terracotta, contentColor = Color(0xFF141210)),
             modifier = Modifier.fillMaxWidth().height(48.dp)
-        ) { Text("Grant Storage Access", fontWeight = FontWeight.SemiBold, fontSize = 14.5.sp) }
+        ) { Text("Allow Storage Access", fontWeight = FontWeight.SemiBold, fontSize = 14.5.sp) }
     }
 }
 
@@ -340,10 +339,27 @@ private fun CoreFilesApp(
         }
     }
 
-    fun refreshAll() {
+
+    fun removeItemsOptimistically(paths: Set<String>) {
+        items = items.filterNot { it.path in paths }
+        val updatedCats = homeSnapshot.allCategorized.mapValues { e -> e.value.filterNot { it.path in paths } }
+        val updatedSummaries = homeSnapshot.categories.map { cs ->
+            val list = updatedCats[cs.category].orEmpty()
+            cs.copy(count = list.size, totalBytes = list.sumOf { it.sizeBytes })
+        }
+        homeSnapshot = homeSnapshot.copy(
+            recentFiles = homeSnapshot.recentFiles.filterNot { it.path in paths },
+            categories = updatedSummaries,
+            allCategorized = updatedCats
+        )
+    }
+
+    fun plural(n: Int, singular: String): String = if (n == 1) "1 $singular" else "$n ${singular}s"
+
+    fun refreshAll(showBar: Boolean = false) {
         if (!hasStoragePermission) return
         scope.launch {
-            isLoading = true
+            if (showBar) isLoading = true
             homeSnapshot = AioRepository.scanHome()
             trashItems = AioRepository.listTrash(context)
             items = if (activeCategory != null) homeSnapshot.allCategorized[activeCategory].orEmpty()
@@ -576,7 +592,18 @@ private fun CoreFilesApp(
 
     Scaffold(
         containerColor = CoreColors.Bg,
-        snackbarHost = { SnackbarHost(snackbarHostState) },
+        snackbarHost = {
+            SnackbarHost(snackbarHostState) { data ->
+                Snackbar(
+                    snackbarData = data,
+                    containerColor = CoreColors.SurfaceElevated,
+                    contentColor = CoreColors.TextPrimary,
+                    actionColor = CoreColors.Terracotta,
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.border(1.dp, CoreColors.BorderStrong, RoundedCornerShape(10.dp))
+                )
+            }
+        },
         bottomBar = {
             Column(modifier = Modifier.fillMaxWidth().background(Color(0xFF141412)).navigationBarsPadding()) {
                 HorizontalDivider(color = CoreColors.Border, thickness = 1.dp)
@@ -590,19 +617,25 @@ private fun CoreFilesApp(
                         Column(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             modifier = Modifier
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(if (selected) CoreColors.TerracottaSoft else Color.Transparent)
                                 .clickable { activeTab = tab }
-                                .padding(horizontal = 24.dp, vertical = 6.dp)
+                                .padding(horizontal = 20.dp, vertical = 4.dp)
                         ) {
-                            Icon(tab.icon, contentDescription = tab.label, tint = if (selected) CoreColors.Terracotta else CoreColors.TextMuted, modifier = Modifier.size(20.dp))
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(if (selected) CoreColors.TerracottaSoft else Color.Transparent)
+                                    .padding(horizontal = 16.dp, vertical = 4.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(tab.icon, contentDescription = tab.label, tint = if (selected) CoreColors.Terracotta else CoreColors.TextMuted, modifier = Modifier.size(20.dp))
+                            }
                             Spacer(Modifier.height(2.dp))
                             Text(
                                 tab.label,
                                 style = MaterialTheme.typography.labelSmall.copy(
                                     color = if (selected) CoreColors.TextPrimary else CoreColors.TextMuted,
                                     fontFamily = FontFamily.SansSerif,
-                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                    fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
                                     fontSize = 11.sp
                                 )
                             )
@@ -622,7 +655,7 @@ private fun CoreFilesApp(
                     ) { Icon(Icons.Rounded.Add, contentDescription = "Create") }
                     DropdownMenu(expanded = showCreateMenu, onDismissRequest = { showCreateMenu = false }, containerColor = CoreColors.SurfaceElevated) {
                         DropdownMenuItem(
-                            text = { Text("New Code / Text File", color = CoreColors.TextPrimary) },
+                            text = { Text("New file", color = CoreColors.TextPrimary) },
                             leadingIcon = { Icon(Icons.Rounded.NoteAdd, contentDescription = null, tint = CoreColors.Steel) },
                             onClick = { showCreateMenu = false; showNewFileDialog = true }
                         )
@@ -670,7 +703,7 @@ private fun CoreFilesApp(
                             }
                             Column(modifier = Modifier.weight(1f).padding(start = if (isAtRoot && activeCategory == null) 6.dp else 0.dp)) {
                                 Text(activeCategory?.label ?: if (isAtRoot) "Storage" else currentDir.name, style = MaterialTheme.typography.headlineSmall.copy(fontSize = 19.sp), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text("${visibleItems.size} items · ${sortMode.label}", style = MaterialTheme.typography.labelSmall.copy(color = CoreColors.TextMuted))
+                                Text("${plural(visibleItems.size, "item")} · ${sortMode.label}", style = MaterialTheme.typography.labelSmall.copy(color = CoreColors.TextMuted))
                             }
                             IconButton(onClick = { showSearch = !showSearch; if (!showSearch) searchQuery = "" }) {
                                 Icon(if (showSearch) Icons.Rounded.Close else Icons.Rounded.Search, contentDescription = "Search", tint = CoreColors.TextSecondary)
@@ -723,7 +756,7 @@ private fun CoreFilesApp(
                             Column(modifier = Modifier.fillMaxSize().padding(32.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
                                 Icon(Icons.Rounded.FolderOpen, contentDescription = null, tint = CoreColors.TextMuted, modifier = Modifier.size(44.dp))
                                 Spacer(Modifier.height(10.dp))
-                                Text("No files here", style = MaterialTheme.typography.titleMedium.copy(color = CoreColors.TextSecondary))
+                                Text("Empty", style = MaterialTheme.typography.titleMedium.copy(color = CoreColors.TextSecondary))
                             }
                         } else if (isGrid) {
                             LazyVerticalGrid(
@@ -767,14 +800,14 @@ private fun CoreFilesApp(
                             val r = cleanupReport ?: return@ToolsHubScreen
                             scope.launch {
                                 FileRepository.deleteFiles(r.junkFiles.map { it.file } + r.emptyFolders)
-                                    .onSuccess { snackbarHostState.showSnackbar("Cleaned $it item(s)") }
+                                    .onSuccess { snackbarHostState.showSnackbar("Cleaned ${plural(it, "item")}") }
                                 cleanupReport = AioRepository.scanCleanup()
                                 refreshAll()
                             }
                         },
                         onEmptyTrash = {
                             scope.launch {
-                                AioRepository.emptyTrash(context).onSuccess { snackbarHostState.showSnackbar("Emptied $it item(s)") }
+                                AioRepository.emptyTrash(context).onSuccess { snackbarHostState.showSnackbar("Removed ${plural(it, "item")}") }
                                 refreshAll()
                             }
                         },
@@ -803,10 +836,14 @@ private fun CoreFilesApp(
                     ActionIcon(Icons.Rounded.FolderZip, "Zip") { showZipDialog = true }
                     ActionIcon(Icons.Rounded.Share, "Share") { selectedItems.firstOrNull()?.file?.takeIf { it.isFile }?.let { shareFile(it) } }
                     ActionIcon(Icons.Rounded.Delete, "Trash", tint = CoreColors.Danger) {
+                        val targetFiles = selectedItems.map { it.file }
+                        val targetPaths = selectedItems.map { it.path }.toSet()
+                        selectedPaths = emptySet()
+                        removeItemsOptimistically(targetPaths)
                         scope.launch {
-                            AioRepository.moveToTrash(context, selectedItems.map { it.file })
-                                .onSuccess { snackbarHostState.showSnackbar("Moved $it item(s) to Trash") }
-                            selectedPaths = emptySet()
+                            AioRepository.moveToTrash(context, targetFiles)
+                                .onSuccess { snackbarHostState.showSnackbar("Moved ${plural(it, "item")} to Trash") }
+                                .onFailure { snackbarHostState.showSnackbar("Could not move to Trash") }
                             refreshAll()
                         }
                     }
@@ -825,7 +862,7 @@ private fun CoreFilesApp(
                         onClick = {
                             scope.launch {
                                 FileRepository.copyOrMove(clipboardFiles, currentDir, clipboardMove)
-                                    .onSuccess { snackbarHostState.showSnackbar("${if (clipboardMove) "Moved" else "Copied"} $it item(s)") }
+                                    .onSuccess { snackbarHostState.showSnackbar("${if (clipboardMove) "Moved" else "Copied"} ${plural(it, "item")}") }
                                 clipboardFiles = emptyList()
                                 refreshAll()
                             }
@@ -853,7 +890,7 @@ private fun CoreFilesApp(
     }
 
     if (showNewFileDialog) {
-        TextInputDialog("New Code / Text File", "e.g. script.py, notes.md, config.json", "untitled.txt", "Create & Edit", { showNewFileDialog = false }) { name ->
+        TextInputDialog("New file", "File name (e.g. notes.md)", "untitled.txt", "Create & Edit", { showNewFileDialog = false }) { name ->
             showNewFileDialog = false
             scope.launch {
                 val targetDir = if (activeTab == AppTab.FILES && activeCategory == null) currentDir else File(rootDir, "Documents").apply { mkdirs() }
@@ -870,7 +907,10 @@ private fun CoreFilesApp(
             renameTarget = null
             selectedPaths = emptySet()
             scope.launch {
-                FileRepository.renameFile(target.file, newName).onSuccess { snackbarHostState.showSnackbar("Renamed to $newName") }.onFailure { snackbarHostState.showSnackbar("Error: ${it.message}") }
+                FileRepository.renameFile(target.file, newName).onSuccess { renamed ->
+                    items = items.map { if (it.path == target.path) it.copy(file = renamed, name = renamed.name, path = renamed.absolutePath, extension = renamed.extension.lowercase(Locale.ROOT)) else it }
+                    snackbarHostState.showSnackbar("Renamed to $newName")
+                }.onFailure { snackbarHostState.showSnackbar("Error: ${it.message}") }
                 refreshAll()
             }
         }
@@ -900,7 +940,7 @@ private fun CoreFilesApp(
             scope.launch {
                 FileRepository.extractArchive(arch.file, File(destParent, destName)).onSuccess {
                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                    snackbarHostState.showSnackbar("Extracted $it file(s) to $destName/")
+                    snackbarHostState.showSnackbar("Extracted ${plural(it, "file")} to $destName/")
                 }.onFailure { snackbarHostState.showSnackbar("Extract failed: ${it.message}") }
                 refreshAll()
             }

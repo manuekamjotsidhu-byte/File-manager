@@ -81,7 +81,7 @@ fun HomeDashboardScreen(
                 ) {
                     Text("CoreFiles", style = MaterialTheme.typography.headlineSmall.copy(fontSize = 23.sp, letterSpacing = (-0.5).sp))
                     Text(
-                        "Browse →",
+                        "Files",
                         style = MaterialTheme.typography.labelMedium.copy(color = CoreColors.Terracotta, fontFamily = FontFamily.SansSerif, fontWeight = FontWeight.Medium),
                         modifier = Modifier
                             .clip(RoundedCornerShape(8.dp))
@@ -102,7 +102,7 @@ fun HomeDashboardScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Icon(Icons.Rounded.Search, contentDescription = null, tint = CoreColors.TextMuted, modifier = Modifier.size(18.dp))
-                    Text("Search files, code, PDFs, archives…", style = MaterialTheme.typography.bodyMedium.copy(color = CoreColors.TextMuted, fontSize = 13.5.sp))
+                    Text("Search files", style = MaterialTheme.typography.bodyMedium.copy(color = CoreColors.TextMuted, fontSize = 13.5.sp))
                 }
             }
         }
@@ -110,7 +110,7 @@ fun HomeDashboardScreen(
         if (snapshot.recentFiles.isNotEmpty()) {
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("RECENT", style = MaterialTheme.typography.labelSmall.copy(color = CoreColors.TextMuted, letterSpacing = 1.sp))
+                    Text("Recent", style = MaterialTheme.typography.labelSmall.copy(color = CoreColors.TextMuted, fontFamily = FontFamily.SansSerif, fontWeight = FontWeight.SemiBold, fontSize = 12.sp))
                     Row(
                         modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -125,7 +125,7 @@ fun HomeDashboardScreen(
 
         item {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("SHORTCUTS", style = MaterialTheme.typography.labelSmall.copy(color = CoreColors.TextMuted, letterSpacing = 1.sp))
+                Text("Shortcuts", style = MaterialTheme.typography.labelSmall.copy(color = CoreColors.TextMuted, fontFamily = FontFamily.SansSerif, fontWeight = FontWeight.SemiBold, fontSize = 12.sp))
                 Row(
                     modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -143,7 +143,7 @@ fun HomeDashboardScreen(
 
         item {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("CATEGORIES", style = MaterialTheme.typography.labelSmall.copy(color = CoreColors.TextMuted, letterSpacing = 1.sp))
+                Text("Categories", style = MaterialTheme.typography.labelSmall.copy(color = CoreColors.TextMuted, fontFamily = FontFamily.SansSerif, fontWeight = FontWeight.SemiBold, fontSize = 12.sp))
                 snapshot.categories.chunked(2).forEach { pair ->
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         pair.forEach { summary -> CategoryCard(summary = summary, onClick = { onOpenCategory(summary.category) }, modifier = Modifier.weight(1f)) }
