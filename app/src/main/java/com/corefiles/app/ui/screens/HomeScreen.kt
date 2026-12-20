@@ -1,6 +1,5 @@
 package com.corefiles.app.ui.screens
 
-import android.graphics.BitmapFactory
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -29,7 +28,7 @@ import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.FolderZip
 import androidx.compose.material.icons.rounded.Image
-import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.DocumentScanner
 import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Search
@@ -43,7 +42,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
@@ -54,6 +52,7 @@ import com.corefiles.app.data.CategorySummary
 import com.corefiles.app.data.FileCategory
 import com.corefiles.app.data.FileItem
 import com.corefiles.app.data.FileRepository
+import com.corefiles.app.data.ThumbnailCache
 import com.corefiles.app.data.HomeSnapshot
 import com.corefiles.app.ui.components.StorageDashboardCard
 import com.corefiles.app.ui.components.resolveFileVisual
@@ -169,7 +168,7 @@ fun HomeDashboardScreen(
                 ) {
                     ShortcutTile("Gallery", Icons.Rounded.Image, CoreColors.Plum) { onOpenCategory(FileCategory.IMAGES) }
                     ShortcutTile("Music", Icons.Rounded.MusicNote, CoreColors.Terracotta) { onOpenCategory(FileCategory.AUDIO) }
-                    ShortcutTile("Vault", Icons.Rounded.Lock, CoreColors.Steel) { onOpenTool("vault") }
+                    ShortcutTile("Scan", Icons.Rounded.DocumentScanner, CoreColors.Steel) { onOpenTool("scanner") }
                     ShortcutTile("Clean Up", Icons.Rounded.CleaningServices, CoreColors.Sage) { onOpenTool("cleanup") }
                     ShortcutTile("Trash", Icons.Rounded.DeleteOutline, CoreColors.Danger) { onOpenTool("trash") }
                     ShortcutTile("Archives", Icons.Rounded.FolderZip, CoreColors.Ochre) { onOpenCategory(FileCategory.ARCHIVES) }
@@ -208,12 +207,7 @@ private fun RecentFileCard(item: FileItem, onClick: () -> Unit) {
     val visual = resolveFileVisual(item)
     val isImg = item.extension in setOf("jpg", "jpeg", "png", "webp")
     val thumb = remember(item.path) {
-        if (isImg) {
-            try {
-                val opts = BitmapFactory.Options().apply { inSampleSize = 8 }
-                BitmapFactory.decodeFile(item.path, opts)?.asImageBitmap()
-            } catch (_: Exception) { null }
-        } else null
+        if (isImg) ThumbnailCache.loadOrDecode(item.path, 8) else null
     }
 
     Box(

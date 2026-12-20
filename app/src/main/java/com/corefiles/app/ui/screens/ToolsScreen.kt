@@ -21,8 +21,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CleaningServices
 import androidx.compose.material.icons.rounded.DeleteForever
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.DocumentScanner
 import androidx.compose.material.icons.rounded.FolderZip
-import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.RestoreFromTrash
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -48,17 +49,16 @@ import com.corefiles.app.ui.theme.CoreColors
 @Composable
 fun ToolsHubScreen(
     trashCount: Int,
-    vaultUnlocked: Boolean,
     cleanupReport: CleanupReport?,
     trashItems: List<FileItem>,
-    vaultItems: List<FileItem>,
     activeTool: String?,
     onSelectTool: (String?) -> Unit,
+    onLaunchScanner: () -> Unit,
+    onOpenDocuments: () -> Unit,
     onRunCleanupScan: () -> Unit,
     onCleanJunk: () -> Unit,
     onEmptyTrash: () -> Unit,
     onRestoreTrash: (FileItem) -> Unit,
-    onUnlockVault: () -> Unit,
     onOpenArchiveBrowse: () -> Unit
 ) {
     LazyColumn(
@@ -70,7 +70,7 @@ fun ToolsHubScreen(
             Column {
                 Text("AIO Tools", style = MaterialTheme.typography.headlineSmall.copy(fontSize = 24.sp))
                 Text(
-                    "VAULT · CLEANER · TRASH · ARCHIVES",
+                    "SCANNER · DOC VIEWER · CLEANER · TRASH",
                     style = MaterialTheme.typography.labelSmall.copy(
                         color = CoreColors.Terracotta,
                         letterSpacing = 1.4.sp
@@ -81,16 +81,25 @@ fun ToolsHubScreen(
 
         item {
             ToolCard(
-                title = "Secure Vault",
-                subtitle = if (vaultUnlocked) "${vaultItems.size} private item(s) unlocked" else "PIN-locked private storage",
-                icon = Icons.Rounded.Lock,
+                title = "Document Scanner",
+                subtitle = "Capture page → contrast enhance → save crisp PDF",
+                icon = Icons.Rounded.DocumentScanner,
+                tint = CoreColors.Terracotta,
+                bg = CoreColors.TerracottaSoft,
+                active = false,
+                onClick = onLaunchScanner
+            )
+        }
+
+        item {
+            ToolCard(
+                title = "Document Viewer",
+                subtitle = "Built-in PDF renderer & code/text viewer",
+                icon = Icons.Rounded.PictureAsPdf,
                 tint = CoreColors.Steel,
                 bg = CoreColors.SteelSoft,
-                active = activeTool == "vault",
-                onClick = {
-                    if (!vaultUnlocked) onUnlockVault()
-                    else onSelectTool(if (activeTool == "vault") null else "vault")
-                }
+                active = false,
+                onClick = onOpenDocuments
             )
         }
 
@@ -135,7 +144,6 @@ fun ToolsHubScreen(
             )
         }
 
-        // Expanded Tool Panel
         if (activeTool == "cleanup" && cleanupReport != null) {
             item {
                 Column(
@@ -148,26 +156,15 @@ fun ToolsHubScreen(
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Text("Scan Results", style = MaterialTheme.typography.titleMedium)
-                    Text(
-                        "Junk / 0-byte: ${cleanupReport.junkFiles.size} (${FileRepository.formatSize(cleanupReport.junkBytes)})",
-                        style = MaterialTheme.typography.labelMedium
-                    )
-                    Text(
-                        "Empty folders: ${cleanupReport.emptyFolders.size}",
-                        style = MaterialTheme.typography.labelMedium
-                    )
-                    Text(
-                        "Large files (>50 MB): ${cleanupReport.largeFiles.size} (${FileRepository.formatSize(cleanupReport.largeBytes)})",
-                        style = MaterialTheme.typography.labelMedium
-                    )
+                    Text("Junk / 0-byte: ${cleanupReport.junkFiles.size} (${FileRepository.formatSize(cleanupReport.junkBytes)})", style = MaterialTheme.typography.labelMedium)
+                    Text("Empty folders: ${cleanupReport.emptyFolders.size}", style = MaterialTheme.typography.labelMedium)
+                    Text("Large files (>50 MB): ${cleanupReport.largeFiles.size} (${FileRepository.formatSize(cleanupReport.largeBytes)})", style = MaterialTheme.typography.labelMedium)
                     if (cleanupReport.junkFiles.isNotEmpty() || cleanupReport.emptyFolders.isNotEmpty()) {
                         Button(
                             onClick = onCleanJunk,
                             colors = ButtonDefaults.buttonColors(containerColor = CoreColors.Sage, contentColor = Color(0xFF0E1410)),
                             modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text("Clean Junk & Empty Folders", fontWeight = FontWeight.SemiBold)
-                        }
+                        ) { Text("Clean Junk & Empty Folders", fontWeight = FontWeight.SemiBold) }
                     }
                 }
             }
@@ -214,39 +211,6 @@ fun ToolsHubScreen(
                 }
             }
         }
-
-        if (activeTool == "vault" && vaultUnlocked) {
-            item {
-                Text("Vault Files (${vaultItems.size})", style = MaterialTheme.typography.titleMedium)
-            }
-            if (vaultItems.isEmpty()) {
-                item {
-                    Text(
-                        "Long-press files in the Files tab to lock them into your private vault.",
-                        style = MaterialTheme.typography.labelMedium
-                    )
-                }
-            } else {
-                items(vaultItems, key = { it.path }) { item ->
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(CoreColors.Surface)
-                            .border(1.dp, CoreColors.Border, RoundedCornerShape(14.dp))
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(Icons.Rounded.Lock, contentDescription = null, tint = CoreColors.Steel, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.size(10.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(item.name, style = MaterialTheme.typography.titleMedium.copy(fontSize = 13.5.sp), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text(FileRepository.formatSize(item.sizeBytes), style = MaterialTheme.typography.labelSmall)
-                        }
-                    }
-                }
-            }
-        }
     }
 }
 
@@ -272,10 +236,7 @@ private fun ToolCard(
         horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Box(
-            modifier = Modifier
-                .size(46.dp)
-                .clip(RoundedCornerShape(14.dp))
-                .background(bg),
+            modifier = Modifier.size(46.dp).clip(RoundedCornerShape(14.dp)).background(bg),
             contentAlignment = Alignment.Center
         ) {
             Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(22.dp))

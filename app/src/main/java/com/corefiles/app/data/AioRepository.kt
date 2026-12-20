@@ -4,7 +4,6 @@ import android.content.Context
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
-import java.security.MessageDigest
 import java.util.Locale
 
 enum class FileCategory(val label: String, val extensions: Set<String>) {
@@ -16,11 +15,7 @@ enum class FileCategory(val label: String, val extensions: Set<String>) {
     APKS("APKs", setOf("apk", "xapk", "apks"))
 }
 
-data class CategorySummary(
-    val category: FileCategory,
-    val count: Int,
-    val totalBytes: Long
-)
+data class CategorySummary(val category: FileCategory, val count: Int, val totalBytes: Long)
 
 data class HomeSnapshot(
     val stats: StorageStats,
@@ -39,49 +34,24 @@ data class CleanupReport(
 }
 
 object AioRepository {
-
     private val JUNK_EXTS = setOf("tmp", "temp", "cache", "bak", "old", "part")
-    private const val LARGE_THRESHOLD = 50L * 1024L * 1024L // 50 MB
+    private const val LARGE_THRESHOLD = 50L * 1024L * 1024L
 
     fun getTrashDir(context: Context): File =
         File(context.filesDir, ".corefiles_trash").apply { mkdirs() }
 
-    fun getVaultDir(context: Context): File =
-        File(context.filesDir, ".corefiles_vault").apply { mkdirs() }
-
-    fun hasVaultPin(context: Context): Boolean =
-        context.getSharedPreferences("corefiles_vault", Context.MODE_PRIVATE)
-            .getString("pin_hash", null) != null
-
-    fun setVaultPin(context: Context, pin: String) {
-        context.getSharedPreferences("corefiles_vault", Context.MODE_PRIVATE)
-            .edit().putString("pin_hash", sha256(pin)).apply()
-    }
-
-    fun verifyVaultPin(context: Context, pin: String): Boolean {
-        val stored = context.getSharedPreferences("corefiles_vault", Context.MODE_PRIVATE)
-            .getString("pin_hash", null) ?: return false
-        return stored == sha256(pin)
-    }
-
-    private fun sha256(input: String): String {
-        val bytes = MessageDigest.getInstance("SHA-256").digest(input.toByteArray())
-        return bytes.joinToString("") { "%02x".format(it) }
-    }
-
     suspend fun scanHome(): HomeSnapshot = withContext(Dispatchers.IO) {
         val root = FileRepository.rootDir
         val stats = FileRepository.getStorageStats()
-        val recent = mutableListOf<FileItem>()
-        val buckets = FileCategory.entries.associateWith { mutableListOf<FileItem>() }
+        val recent = ArrayList<FileItem>(256)
+        val buckets = FileCategory.entries.associateWith { ArrayList<FileItem>(64) }
         var visited = 0
-        val maxVisit = 2500
+        val maxVisit = 1800
 
         fun walk(dir: File, depth: Int) {
-            if (depth > 4 || visited >= maxVisit) return
-            val name = dir.name
-            if (name == "Android" && depth == 1) return
-            if (name.startsWith(".") && depth > 0) return
+            if (depth > 3 || visited >= maxVisit) return
+            if (dir.name == "Android" && depth == 1) return
+            if (dir.name.startsWith(".") && depth > 0) return
             val children = dir.listFiles() ?: return
             for (f in children) {
                 if (visited >= maxVisit) break
@@ -91,16 +61,7 @@ object AioRepository {
                     walk(f, depth + 1)
                 } else {
                     val ext = f.extension.lowercase(Locale.ROOT)
-                    val item = FileItem(
-                        file = f,
-                        name = f.name,
-                        path = f.absolutePath,
-                        isDirectory = false,
-                        sizeBytes = f.length(),
-                        childCount = 0,
-                        lastModified = f.lastModified(),
-                        extension = ext
-                    )
+                    val item = FileItem(f, f.name, f.absolutePath, false, f.length(), 0, f.lastModified(), ext)
                     recent.add(item)
                     for (cat in FileCategory.entries) {
                         if (ext in cat.extensions) {
@@ -114,28 +75,26 @@ object AioRepository {
 
         walk(root, 0)
 
-        val topRecent = recent.sortedByDescending { it.lastModified }.take(14)
-        val summaries = FileCategory.entries.map { cat ->
-            val list = buckets[cat].orEmpty()
-            CategorySummary(cat, list.size, list.sumOf { it.sizeBytes })
-        }
         HomeSnapshot(
             stats = stats,
-            recentFiles = topRecent,
-            categories = summaries,
+            recentFiles = recent.sortedByDescending { it.lastModified }.take(12),
+            categories = FileCategory.entries.map { cat ->
+                val list = buckets[cat].orEmpty()
+                CategorySummary(cat, list.size, list.sumOf { it.sizeBytes })
+            },
             allCategorized = buckets.mapValues { e -> e.value.sortedByDescending { it.lastModified } }
         )
     }
 
     suspend fun scanCleanup(): CleanupReport = withContext(Dispatchers.IO) {
         val root = FileRepository.rootDir
-        val junk = mutableListOf<FileItem>()
-        val large = mutableListOf<FileItem>()
-        val emptyDirs = mutableListOf<File>()
+        val junk = ArrayList<FileItem>()
+        val large = ArrayList<FileItem>()
+        val emptyDirs = ArrayList<File>()
         var visited = 0
 
         fun walk(dir: File, depth: Int) {
-            if (depth > 4 || visited > 2500) return
+            if (depth > 3 || visited > 1800) return
             if (dir.name == "Android" && depth == 1) return
             if (dir.name.startsWith(".") && depth > 0) return
             val children = dir.listFiles() ?: return
@@ -144,7 +103,7 @@ object AioRepository {
                 return
             }
             for (f in children) {
-                if (visited++ > 2500) break
+                if (visited++ > 1800) break
                 if (f.name.startsWith(".")) continue
                 if (f.isDirectory) {
                     walk(f, depth + 1)
@@ -159,11 +118,7 @@ object AioRepository {
         }
 
         walk(root, 0)
-        CleanupReport(
-            junkFiles = junk.sortedByDescending { it.sizeBytes },
-            largeFiles = large.sortedByDescending { it.sizeBytes },
-            emptyFolders = emptyDirs
-        )
+        CleanupReport(junk.sortedByDescending { it.sizeBytes }, large.sortedByDescending { it.sizeBytes }, emptyDirs)
     }
 
     suspend fun moveToTrash(context: Context, files: List<File>): Result<Int> =
@@ -194,23 +149,13 @@ object AioRepository {
         getTrashDir(context).listFiles().orEmpty()
             .sortedByDescending { it.lastModified() }
             .map { f ->
-                FileItem(
-                    file = f,
-                    name = f.name.substringAfter("_", f.name),
-                    path = f.absolutePath,
-                    isDirectory = f.isDirectory,
-                    sizeBytes = if (f.isFile) f.length() else 0L,
-                    childCount = if (f.isDirectory) f.list()?.size ?: 0 else 0,
-                    lastModified = f.lastModified(),
-                    extension = f.extension.lowercase(Locale.ROOT)
-                )
+                FileItem(f, f.name.substringAfter("_", f.name), f.absolutePath, f.isDirectory, if (f.isFile) f.length() else 0L, if (f.isDirectory) f.list()?.size ?: 0 else 0, f.lastModified(), f.extension.lowercase(Locale.ROOT))
             }
     }
 
     suspend fun restoreFromTrash(file: File): Result<File> = withContext(Dispatchers.IO) {
         runCatching {
-            val cleanName = file.name.substringAfter("_", file.name)
-            val dest = File(File(FileRepository.rootDir, "Download").apply { mkdirs() }, cleanName)
+            val dest = File(File(FileRepository.rootDir, "Download").apply { mkdirs() }, file.name.substringAfter("_", file.name))
             if (!file.renameTo(dest)) {
                 file.copyTo(dest, overwrite = true)
                 file.delete()
@@ -229,31 +174,4 @@ object AioRepository {
             count
         }
     }
-
-    suspend fun listVault(context: Context): List<FileItem> = withContext(Dispatchers.IO) {
-        getVaultDir(context).listFiles().orEmpty()
-            .sortedByDescending { it.lastModified() }
-            .map { f ->
-                FileItem(f, f.name, f.absolutePath, f.isDirectory, if (f.isFile) f.length() else 0L, 0, f.lastModified(), f.extension.lowercase(Locale.ROOT))
-            }
-    }
-
-    suspend fun lockIntoVault(context: Context, files: List<File>): Result<Int> =
-        withContext(Dispatchers.IO) {
-            runCatching {
-                val vault = getVaultDir(context)
-                var count = 0
-                for (f in files) {
-                    if (f.isFile) {
-                        val dest = File(vault, f.name)
-                        if (!f.renameTo(dest)) {
-                            f.copyTo(dest, overwrite = true)
-                            f.delete()
-                        }
-                        count++
-                    }
-                }
-                count
-            }
-        }
 }

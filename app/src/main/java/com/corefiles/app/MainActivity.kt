@@ -11,6 +11,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -61,7 +62,6 @@ import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.FolderZip
 import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.Home
-import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Share
@@ -107,6 +107,7 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.FileProvider
 import com.corefiles.app.data.AioRepository
 import com.corefiles.app.data.ArchiveEntryInfo
+import com.corefiles.app.data.DocumentEngine
 import com.corefiles.app.data.CleanupReport
 import com.corefiles.app.data.FileCategory
 import com.corefiles.app.data.FileItem
@@ -118,6 +119,7 @@ import com.corefiles.app.ui.components.ArchiveInspectorDialog
 import com.corefiles.app.ui.components.FileGridCard
 import com.corefiles.app.ui.components.FileRowCard
 import com.corefiles.app.ui.components.ImagePreviewDialog
+import com.corefiles.app.ui.components.PdfViewerDialog
 import com.corefiles.app.ui.components.TextInputDialog
 import com.corefiles.app.ui.components.TextPreviewDialog
 import com.corefiles.app.ui.screens.HomeDashboardScreen
@@ -207,12 +209,12 @@ private fun PermissionOnboardingScreen(onGrant: () -> Unit) {
         Text("CoreFiles", style = MaterialTheme.typography.headlineSmall.copy(fontSize = 28.sp))
         Spacer(Modifier.height(6.dp))
         Text(
-            "ALL-IN-ONE · VAULT · CLEANER · ARCHIVES",
+            "ALL-IN-ONE · SCANNER · DOCS · ARCHIVES",
             style = MaterialTheme.typography.labelSmall.copy(color = CoreColors.Terracotta, letterSpacing = 1.4.sp)
         )
         Spacer(Modifier.height(16.dp))
         Text(
-            "Grant All Files Access to use the dashboard, smart categories, archive engine, cleaner, trash, and secure vault.",
+            "Grant All Files Access to use the dashboard, smart categories, archive engine, cleaner, trash, PDF viewer, and document scanner.",
             style = MaterialTheme.typography.bodyMedium.copy(color = CoreColors.TextSecondary)
         )
         Spacer(Modifier.height(26.dp))
@@ -251,9 +253,8 @@ private fun CoreFilesApp() {
     }
     var cleanupReport by remember { mutableStateOf<CleanupReport?>(null) }
     var trashItems by remember { mutableStateOf<List<FileItem>>(emptyList()) }
-    var vaultItems by remember { mutableStateOf<List<FileItem>>(emptyList()) }
-    var vaultUnlocked by remember { mutableStateOf(false) }
-    var showVaultPinDialog by remember { mutableStateOf(false) }
+    var previewPdf by remember { mutableStateOf<File?>(null) }
+    var pendingScanFile by remember { mutableStateOf<File?>(null) }
 
     var currentDir by remember { mutableStateOf(rootDir) }
     var items by remember { mutableStateOf<List<FileItem>>(emptyList()) }
@@ -283,7 +284,6 @@ private fun CoreFilesApp() {
             isLoading = true
             homeSnapshot = AioRepository.scanHome()
             trashItems = AioRepository.listTrash(context)
-            if (vaultUnlocked) vaultItems = AioRepository.listVault(context)
             items = if (activeCategory != null) {
                 homeSnapshot.allCategorized[activeCategory].orEmpty()
             } else {
@@ -294,6 +294,42 @@ private fun CoreFilesApp() {
     }
 
     LaunchedEffect(Unit) { refreshAll() }
+
+    val scanLauncher = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
+        val raw = pendingScanFile
+        pendingScanFile = null
+        if (ok && raw != null && raw.exists()) {
+            scope.launch {
+                val outDir = File(rootDir, "Documents/CoreFiles_Scans")
+                DocumentEngine.scanImageFileToPdf(raw, outDir)
+                    .onSuccess { pdf ->
+                        raw.delete()
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        previewPdf = pdf
+                        snackbarHostState.showSnackbar("Saved ${pdf.name}")
+                        refreshAll()
+                    }
+                    .onFailure {
+                        raw.delete()
+                        snackbarHostState.showSnackbar("Scan failed: ${it.message}")
+                    }
+            }
+        } else {
+            raw?.delete()
+        }
+    }
+
+    fun launchDocumentScanner() {
+        try {
+            val tmp = File(context.cacheDir, "scan_${System.currentTimeMillis()}.jpg")
+            pendingScanFile = tmp
+            val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", tmp)
+            scanLauncher.launch(uri)
+        } catch (e: Exception) {
+            scope.launch { snackbarHostState.showSnackbar("Camera unavailable: ${e.message}") }
+        }
+    }
+
     LaunchedEffect(currentDir, sortMode, showHidden, activeCategory) {
         isLoading = true
         items = if (activeCategory != null) {
@@ -346,6 +382,7 @@ private fun CoreFilesApp() {
                     }
                 }
             }
+            item.extension == "pdf" -> previewPdf = item.file
             item.extension in IMAGE_EXTENSIONS -> previewImage = item.file
             item.extension in TEXT_EXTENSIONS -> {
                 scope.launch {
@@ -422,12 +459,14 @@ private fun CoreFilesApp() {
                             },
                             onOpenRecentFile = { item -> openItem(item) },
                             onOpenTool = { tool ->
-                                activeTool = tool
-                                activeTab = AppTab.TOOLS
-                                if (tool == "cleanup") {
-                                    scope.launch { cleanupReport = AioRepository.scanCleanup() }
-                                } else if (tool == "vault" && !vaultUnlocked) {
-                                    showVaultPinDialog = true
+                                if (tool == "scanner") {
+                                    launchDocumentScanner()
+                                } else {
+                                    activeTool = tool
+                                    activeTab = AppTab.TOOLS
+                                    if (tool == "cleanup") {
+                                        scope.launch { cleanupReport = AioRepository.scanCleanup() }
+                                    }
                                 }
                             }
                         )
@@ -573,12 +612,15 @@ private fun CoreFilesApp() {
                     AppTab.TOOLS -> {
                         ToolsHubScreen(
                             trashCount = trashItems.size,
-                            vaultUnlocked = vaultUnlocked,
                             cleanupReport = cleanupReport,
                             trashItems = trashItems,
-                            vaultItems = vaultItems,
                             activeTool = activeTool,
                             onSelectTool = { activeTool = it },
+                            onLaunchScanner = { launchDocumentScanner() },
+                            onOpenDocuments = {
+                                activeCategory = FileCategory.DOCUMENTS
+                                activeTab = AppTab.FILES
+                            },
                             onRunCleanupScan = {
                                 scope.launch { cleanupReport = AioRepository.scanCleanup() }
                             },
@@ -606,7 +648,6 @@ private fun CoreFilesApp() {
                                     refreshAll()
                                 }
                             },
-                            onUnlockVault = { showVaultPinDialog = true },
                             onOpenArchiveBrowse = {
                                 activeCategory = FileCategory.ARCHIVES
                                 activeTab = AppTab.FILES
@@ -653,14 +694,6 @@ private fun CoreFilesApp() {
                         ActionIcon(Icons.Rounded.DriveFileRenameOutline, "Rename") { renameTarget = selectedItems.first() }
                     }
                     ActionIcon(Icons.Rounded.FolderZip, "Zip") { showZipDialog = true }
-                    ActionIcon(Icons.Rounded.Lock, "Vault", tint = CoreColors.Steel) {
-                        scope.launch {
-                            AioRepository.lockIntoVault(context, selectedItems.map { it.file })
-                                .onSuccess { snackbarHostState.showSnackbar("Locked $it file(s) in Vault") }
-                            selectedPaths = emptySet()
-                            refreshAll()
-                        }
-                    }
                     ActionIcon(Icons.Rounded.Share, "Share") {
                         val first = selectedItems.firstOrNull()?.file
                         if (first != null && first.isFile) {
@@ -771,37 +804,6 @@ private fun CoreFilesApp() {
     }
 
     // Dialogs
-    if (showVaultPinDialog) {
-        val hasPin = AioRepository.hasVaultPin(context)
-        TextInputDialog(
-            title = if (hasPin) "Unlock Vault" else "Set Vault PIN",
-            label = if (hasPin) "Enter PIN" else "Create a PIN",
-            initialValue = "",
-            confirmLabel = if (hasPin) "Unlock" else "Save",
-            onDismiss = { showVaultPinDialog = false },
-            onConfirm = { pin ->
-                showVaultPinDialog = false
-                if (!hasPin) {
-                    AioRepository.setVaultPin(context, pin)
-                    vaultUnlocked = true
-                    activeTool = "vault"
-                    activeTab = AppTab.TOOLS
-                    scope.launch {
-                        vaultItems = AioRepository.listVault(context)
-                        snackbarHostState.showSnackbar("Vault PIN set & unlocked")
-                    }
-                } else if (AioRepository.verifyVaultPin(context, pin)) {
-                    vaultUnlocked = true
-                    activeTool = "vault"
-                    activeTab = AppTab.TOOLS
-                    scope.launch { vaultItems = AioRepository.listVault(context) }
-                } else {
-                    scope.launch { snackbarHostState.showSnackbar("Incorrect PIN") }
-                }
-            }
-        )
-    }
-
     if (showNewFolderDialog) {
         TextInputDialog(
             title = "New Folder",
@@ -889,6 +891,7 @@ private fun CoreFilesApp() {
 
     previewText?.let { (name, content) -> TextPreviewDialog(fileName = name, content = content, onDismiss = { previewText = null }) }
     previewImage?.let { img -> ImagePreviewDialog(file = img, onDismiss = { previewImage = null }) }
+    previewPdf?.let { pdf -> PdfViewerDialog(file = pdf, onDismiss = { previewPdf = null }) }
 }
 
 @Composable
