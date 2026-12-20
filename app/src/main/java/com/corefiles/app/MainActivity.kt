@@ -757,7 +757,7 @@ private fun CoreFilesApp(
                         onNewCodeFile = { showNewFileDialog = true },
                         onOpenDefaultAppsSettings = {
                             try {
-                                startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                                context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
                                     data = Uri.parse("package:${context.packageName}")
                                 })
                             } catch (_: Exception) {}
