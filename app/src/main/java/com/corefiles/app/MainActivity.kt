@@ -6,6 +6,9 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
+import android.os.FileObserver
+import android.os.Handler
+import android.os.Looper
 import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -53,6 +56,7 @@ import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.CreateNewFolder
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.DriveFileMove
 import androidx.compose.material.icons.rounded.DriveFileRenameOutline
 import androidx.compose.material.icons.rounded.Folder
@@ -86,6 +90,7 @@ import androidx.compose.material3.Snackbar
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -100,6 +105,9 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -128,6 +136,7 @@ import com.corefiles.app.ui.screens.MediaEntry
 import com.corefiles.app.ui.screens.FullPdfViewerScreen
 import com.corefiles.app.ui.screens.HomeDashboardScreen
 import com.corefiles.app.ui.screens.ToolsHubScreen
+import com.corefiles.app.ui.screens.TrashScreen
 import com.corefiles.app.ui.theme.CoreColors
 import com.corefiles.app.ui.theme.CoreFilesTheme
 import kotlinx.coroutines.launch
@@ -137,6 +146,7 @@ import java.util.Locale
 private enum class AppTab(val label: String, val icon: ImageVector) {
     HOME("Home", Icons.Rounded.Home),
     FILES("Files", Icons.Rounded.Folder),
+    TRASH("Trash", Icons.Rounded.DeleteOutline),
     TOOLS("Tools", Icons.Rounded.Build)
 }
 
@@ -453,6 +463,49 @@ private fun CoreFilesApp(
         }
     }
 
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner, hasStoragePermission) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME && hasStoragePermission) {
+                refreshAll(showBar = false)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    // Live filesystem watcher so new downloads/edits appear without reopening the app
+    DisposableEffect(currentDir.absolutePath, hasStoragePermission) {
+        if (!hasStoragePermission) {
+            onDispose {}
+        } else {
+            val handler = Handler(Looper.getMainLooper())
+            val pendingRefresh = Runnable { refreshAll(showBar = false) }
+            val mask = FileObserver.CREATE or FileObserver.DELETE or
+                FileObserver.MOVED_FROM or FileObserver.MOVED_TO or
+                FileObserver.CLOSE_WRITE or FileObserver.ATTRIB
+            val onChange: (Int, String?) -> Unit = { _, _ ->
+                handler.removeCallbacks(pendingRefresh)
+                handler.postDelayed(pendingRefresh, 300L)
+            }
+            val fileObserver = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                object : FileObserver(currentDir, mask) {
+                    override fun onEvent(event: Int, path: String?) = onChange(event, path)
+                }
+            } else {
+                @Suppress("DEPRECATION")
+                object : FileObserver(currentDir.absolutePath, mask) {
+                    override fun onEvent(event: Int, path: String?) = onChange(event, path)
+                }
+            }
+            try { fileObserver.startWatching() } catch (_: Exception) {}
+            onDispose {
+                handler.removeCallbacks(pendingRefresh)
+                try { fileObserver.stopWatching() } catch (_: Exception) {}
+            }
+        }
+    }
+
     LaunchedEffect(hasStoragePermission) { if (hasStoragePermission) refreshAll() }
     LaunchedEffect(currentDir, sortMode, showHidden, activeCategory, hasStoragePermission) {
         if (!hasStoragePermission) return@LaunchedEffect
@@ -676,13 +729,13 @@ private fun CoreFilesApp(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             modifier = Modifier
                                 .clickable { activeTab = tab }
-                                .padding(horizontal = 20.dp, vertical = 4.dp)
+                                .padding(horizontal = 10.dp, vertical = 4.dp)
                         ) {
                             Box(
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(12.dp))
                                     .background(if (selected) CoreColors.TerracottaSoft else Color.Transparent)
-                                    .padding(horizontal = 16.dp, vertical = 4.dp),
+                                    .padding(horizontal = 12.dp, vertical = 4.dp),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(tab.icon, contentDescription = tab.label, tint = if (selected) CoreColors.Terracotta else CoreColors.TextMuted, modifier = Modifier.size(20.dp))
@@ -742,11 +795,21 @@ private fun CoreFilesApp(
                         onOpenCategory = { cat -> activeCategory = cat; activeTab = AppTab.FILES },
                         onOpenRecentFile = { item -> openItem(item) },
                         onOpenTool = { tool ->
-                            if (tool == "scanner") launchDocumentScanner()
-                            else {
-                                activeTool = tool
-                                activeTab = AppTab.TOOLS
-                                if (tool == "cleanup") scope.launch { cleanupReport = AioRepository.scanCleanup() }
+                            when (tool) {
+                                "scanner" -> launchDocumentScanner()
+                                "trash" -> {
+                                    activeTab = AppTab.TRASH
+                                    refreshAll(showBar = false)
+                                }
+                                "cleanup" -> {
+                                    activeTool = "cleanup"
+                                    activeTab = AppTab.TOOLS
+                                    scope.launch { cleanupReport = AioRepository.scanCleanup() }
+                                }
+                                else -> {
+                                    activeTool = tool
+                                    activeTab = AppTab.TOOLS
+                                }
                             }
                         }
                     )
@@ -837,10 +900,37 @@ private fun CoreFilesApp(
                         }
                     }
 
-                    AppTab.TOOLS -> ToolsHubScreen(
-                        trashCount = trashItems.size,
-                        cleanupReport = cleanupReport,
+                    AppTab.TRASH -> TrashScreen(
                         trashItems = trashItems,
+                        onRestore = { item ->
+                            trashItems = trashItems.filterNot { it.path == item.path }
+                            scope.launch {
+                                AioRepository.restoreFromTrash(item.file)
+                                    .onSuccess { snackbarHostState.showSnackbar("Restored to Download/${it.name}") }
+                                    .onFailure { snackbarHostState.showSnackbar("Could not restore item") }
+                                refreshAll(showBar = false)
+                            }
+                        },
+                        onDeletePermanently = { item ->
+                            trashItems = trashItems.filterNot { it.path == item.path }
+                            scope.launch {
+                                FileRepository.deleteFiles(listOf(item.file))
+                                    .onSuccess { snackbarHostState.showSnackbar("Deleted permanently") }
+                                refreshAll(showBar = false)
+                            }
+                        },
+                        onEmptyTrash = {
+                            trashItems = emptyList()
+                            scope.launch {
+                                AioRepository.emptyTrash(context)
+                                    .onSuccess { snackbarHostState.showSnackbar("Removed ${plural(it, "item")}") }
+                                refreshAll(showBar = false)
+                            }
+                        }
+                    )
+
+                    AppTab.TOOLS -> ToolsHubScreen(
+                        cleanupReport = cleanupReport,
                         activeTool = activeTool,
                         onSelectTool = { activeTool = it },
                         onLaunchScanner = { launchDocumentScanner() },
@@ -860,18 +950,6 @@ private fun CoreFilesApp(
                                 FileRepository.deleteFiles(r.junkFiles.map { it.file } + r.emptyFolders)
                                     .onSuccess { snackbarHostState.showSnackbar("Cleaned ${plural(it, "item")}") }
                                 cleanupReport = AioRepository.scanCleanup()
-                                refreshAll()
-                            }
-                        },
-                        onEmptyTrash = {
-                            scope.launch {
-                                AioRepository.emptyTrash(context).onSuccess { snackbarHostState.showSnackbar("Removed ${plural(it, "item")}") }
-                                refreshAll()
-                            }
-                        },
-                        onRestoreTrash = { item ->
-                            scope.launch {
-                                AioRepository.restoreFromTrash(item.file).onSuccess { snackbarHostState.showSnackbar("Restored to Download/${it.name}") }
                                 refreshAll()
                             }
                         },
