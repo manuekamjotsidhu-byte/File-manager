@@ -1,4 +1,4 @@
-package `fun`.coreinfra.files.ui.components
+package com.corefiles.app.ui.components
 
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
@@ -46,9 +46,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import `fun`.coreinfra.files.data.FileItem
-import `fun`.coreinfra.files.data.FileRepository
-import `fun`.coreinfra.files.ui.theme.CoreColors
+import com.corefiles.app.data.FileItem
+import com.corefiles.app.data.FileRepository
+import com.corefiles.app.ui.theme.CoreColors
 
 data class FileVisual(val icon: ImageVector, val fg: Color, val bg: Color)
 

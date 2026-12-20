@@ -1,4 +1,4 @@
-package `fun`.coreinfra.files.data
+package com.corefiles.app.data
 
 import android.os.Environment
 import android.os.StatFs

@@ -1,4 +1,4 @@
-package `fun`.coreinfra.files.ui.components
+package com.corefiles.app.ui.components
 
 import android.graphics.BitmapFactory
 import androidx.compose.foundation.Image
@@ -46,9 +46,9 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import `fun`.coreinfra.files.data.ArchiveEntryInfo
-import `fun`.coreinfra.files.data.FileRepository
-import `fun`.coreinfra.files.ui.theme.CoreColors
+import com.corefiles.app.data.ArchiveEntryInfo
+import com.corefiles.app.data.FileRepository
+import com.corefiles.app.ui.theme.CoreColors
 import java.io.File
 
 @Composable

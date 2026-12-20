@@ -1,4 +1,4 @@
-package `fun`.coreinfra.files.ui.components
+package com.corefiles.app.ui.components
 
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
@@ -46,9 +46,9 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import `fun`.coreinfra.files.data.FileRepository
-import `fun`.coreinfra.files.data.StorageStats
-import `fun`.coreinfra.files.ui.theme.CoreColors
+import com.corefiles.app.data.FileRepository
+import com.corefiles.app.data.StorageStats
+import com.corefiles.app.ui.theme.CoreColors
 
 data class QuickLocation(val label: String, val subPath: String, val icon: ImageVector, val tint: Color)
 

@@ -5,11 +5,11 @@ plugins {
 }
 
 android {
-    namespace = "fun.coreinfra.files"
+    namespace = "com.corefiles.app"
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "fun.coreinfra.files"
+        applicationId = "com.corefiles.app"
         minSdk = 26
         targetSdk = 35
         versionCode = 1
