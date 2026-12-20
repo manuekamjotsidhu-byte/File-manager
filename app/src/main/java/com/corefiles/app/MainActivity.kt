@@ -121,7 +121,10 @@ import com.corefiles.app.ui.components.FileGridCard
 import com.corefiles.app.ui.components.FileRowCard
 import com.corefiles.app.ui.components.TextInputDialog
 import com.corefiles.app.ui.screens.CodeEditorScreen
-import com.corefiles.app.ui.screens.FullImageViewerScreen
+import com.corefiles.app.ui.screens.FullAudioPagerScreen
+import com.corefiles.app.ui.screens.FullImagePagerScreen
+import com.corefiles.app.ui.screens.FullVideoPagerScreen
+import com.corefiles.app.ui.screens.MediaEntry
 import com.corefiles.app.ui.screens.FullPdfViewerScreen
 import com.corefiles.app.ui.screens.HomeDashboardScreen
 import com.corefiles.app.ui.screens.ToolsHubScreen
@@ -258,6 +261,8 @@ private val TEXT_EXTENSIONS = setOf(
     "sql", "c", "h", "cpp", "hpp", "rs", "go", "php", "rb", "lua", "csv", "properties", "gradle"
 )
 private val IMAGE_EXTENSIONS = setOf("jpg", "jpeg", "png", "webp", "bmp", "gif")
+private val VIDEO_EXTENSIONS = setOf("mp4", "mkv", "mov", "webm", "avi", "3gp")
+private val AUDIO_EXTENSIONS = setOf("mp3", "flac", "wav", "ogg", "m4a", "aac", "opus")
 private val ARCHIVE_EXTENSIONS = setOf("zip", "jar", "apk", "gz")
 
 @Composable
@@ -283,7 +288,9 @@ private fun CoreFilesApp(
 
     var editorSession by remember { mutableStateOf<EditorSession?>(null) }
     var pdfSession by remember { mutableStateOf<Pair<File, String>?>(null) }
-    var imageSession by remember { mutableStateOf<Pair<File, String>?>(null) }
+    var imageSession by remember { mutableStateOf<Pair<List<MediaEntry>, Int>?>(null) }
+    var videoSession by remember { mutableStateOf<Pair<List<MediaEntry>, Int>?>(null) }
+    var audioSession by remember { mutableStateOf<Pair<List<MediaEntry>, Int>?>(null) }
     var pendingScanFile by remember { mutableStateOf<File?>(null) }
 
     var currentDir by remember { mutableStateOf(rootDir) }
@@ -386,12 +393,30 @@ private fun CoreFilesApp(
                         .onFailure { snackbarHostState.showSnackbar("PDF open failed: ${it.message}") }
                 }
             }
-            mime.startsWith("image/") || ext in IMAGE_EXTENSIONS -> {
+            mime.startsWith("video/") || ext in VIDEO_EXTENSIONS -> {
                 if (uri.scheme == "file" && uri.path != null) {
-                    imageSession = File(uri.path!!) to name
+                    videoSession = listOf(MediaEntry(File(uri.path!!), name)) to 0
                 } else {
                     FileRepository.copyUriToCacheFile(context, uri, name)
-                        .onSuccess { imageSession = it to name }
+                        .onSuccess { videoSession = listOf(MediaEntry(it, name)) to 0 }
+                        .onFailure { snackbarHostState.showSnackbar("Video open failed: ${it.message}") }
+                }
+            }
+            mime.startsWith("audio/") || ext in AUDIO_EXTENSIONS -> {
+                if (uri.scheme == "file" && uri.path != null) {
+                    audioSession = listOf(MediaEntry(File(uri.path!!), name)) to 0
+                } else {
+                    FileRepository.copyUriToCacheFile(context, uri, name)
+                        .onSuccess { audioSession = listOf(MediaEntry(it, name)) to 0 }
+                        .onFailure { snackbarHostState.showSnackbar("Audio open failed: ${it.message}") }
+                }
+            }
+            mime.startsWith("image/") || ext in IMAGE_EXTENSIONS -> {
+                if (uri.scheme == "file" && uri.path != null) {
+                    imageSession = listOf(MediaEntry(File(uri.path!!), name)) to 0
+                } else {
+                    FileRepository.copyUriToCacheFile(context, uri, name)
+                        .onSuccess { imageSession = listOf(MediaEntry(it, name)) to 0 }
                         .onFailure { snackbarHostState.showSnackbar("Image open failed: ${it.message}") }
                 }
             }
@@ -517,8 +542,18 @@ private fun CoreFilesApp(
         return
     }
 
-    imageSession?.let { (img, name) ->
-        FullImageViewerScreen(file = img, displayName = name, onBack = { imageSession = null }, onShare = { shareFile(img) })
+    imageSession?.let { (list, idx) ->
+        FullImagePagerScreen(entries = list, initialIndex = idx, onBack = { imageSession = null }, onShare = { shareFile(it) })
+        return
+    }
+
+    videoSession?.let { (list, idx) ->
+        FullVideoPagerScreen(entries = list, initialIndex = idx, onBack = { videoSession = null }, onShare = { shareFile(it) })
+        return
+    }
+
+    audioSession?.let { (list, idx) ->
+        FullAudioPagerScreen(entries = list, initialIndex = idx, onBack = { audioSession = null }, onShare = { shareFile(it) })
         return
     }
 
@@ -565,7 +600,30 @@ private fun CoreFilesApp(
                 }
             }
             item.extension == "pdf" -> pdfSession = item.file to item.name
-            item.extension in IMAGE_EXTENSIONS -> imageSession = item.file to item.name
+            item.extension in IMAGE_EXTENSIONS -> {
+                val pool = (if (visibleItems.any { it.path == item.path }) visibleItems else homeSnapshot.allCategorized[FileCategory.IMAGES].orEmpty())
+                    .filter { !it.isDirectory && it.extension in IMAGE_EXTENSIONS }
+                    .map { MediaEntry(it.file, it.name) }
+                val finalPool = pool.ifEmpty { listOf(MediaEntry(item.file, item.name)) }
+                val startIdx = finalPool.indexOfFirst { it.file.absolutePath == item.path }.coerceAtLeast(0)
+                imageSession = finalPool to startIdx
+            }
+            item.extension in VIDEO_EXTENSIONS -> {
+                val pool = (if (visibleItems.any { it.path == item.path }) visibleItems else homeSnapshot.allCategorized[FileCategory.VIDEOS].orEmpty())
+                    .filter { !it.isDirectory && it.extension in VIDEO_EXTENSIONS }
+                    .map { MediaEntry(it.file, it.name) }
+                val finalPool = pool.ifEmpty { listOf(MediaEntry(item.file, item.name)) }
+                val startIdx = finalPool.indexOfFirst { it.file.absolutePath == item.path }.coerceAtLeast(0)
+                videoSession = finalPool to startIdx
+            }
+            item.extension in AUDIO_EXTENSIONS -> {
+                val pool = (if (visibleItems.any { it.path == item.path }) visibleItems else homeSnapshot.allCategorized[FileCategory.AUDIO].orEmpty())
+                    .filter { !it.isDirectory && it.extension in AUDIO_EXTENSIONS }
+                    .map { MediaEntry(it.file, it.name) }
+                val finalPool = pool.ifEmpty { listOf(MediaEntry(item.file, item.name)) }
+                val startIdx = finalPool.indexOfFirst { it.file.absolutePath == item.path }.coerceAtLeast(0)
+                audioSession = finalPool to startIdx
+            }
             item.extension in TEXT_EXTENSIONS -> openTextEditorForFile(item.file)
             else -> {
                 if (item.sizeBytes in 0..FileRepository.MAX_EDIT_BYTES.toLong()) {

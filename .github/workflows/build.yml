@@ -33,7 +33,7 @@ jobs:
         run: |
           set -o pipefail
           gradle assembleRelease --no-daemon 2>&1 | tee -a build.log
-          cp app/build/outputs/apk/release/app-release.apk app-debug.apk
+          cp app/build/outputs/apk/release/app-release.apk CoreFiles-v2026.5.0.apk
       - name: Publish failure log
         if: failure()
         uses: softprops/action-gh-release@v2
@@ -44,6 +44,6 @@ jobs:
       - name: Publish Direct APK Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: latest
-          name: CoreFiles 2026 Rust (Latest)
-          files: app-debug.apk
+          tag_name: v2026.5.0
+          name: CoreFiles v2026.5.0
+          files: CoreFiles-v2026.5.0.apk
