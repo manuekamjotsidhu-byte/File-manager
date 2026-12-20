@@ -1,7 +1,10 @@
 package com.corefiles.app.data
 
+import android.content.Context
+import android.net.Uri
 import android.os.Environment
 import android.os.StatFs
+import android.provider.OpenableColumns
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.BufferedInputStream
@@ -53,10 +56,18 @@ data class ArchiveEntryInfo(
     val isDirectory: Boolean
 )
 
+data class TextLoadResult(
+    val content: String,
+    val truncated: Boolean,
+    val totalBytes: Long
+)
+
 object FileRepository {
 
     val rootDir: File
         get() = Environment.getExternalStorageDirectory()
+
+    const val MAX_EDIT_BYTES = 512 * 1024 // 512 KB
 
     fun getStorageStats(): StorageStats {
         return try {
@@ -105,6 +116,16 @@ object FileRepository {
             val target = File(parent, name.trim())
             if (target.exists()) error("Already exists")
             if (!target.mkdirs()) error("Could not create folder")
+            target
+        }
+    }
+
+    suspend fun createEmptyFile(parent: File, name: String): Result<File> = withContext(Dispatchers.IO) {
+        runCatching {
+            val target = File(parent, name.trim())
+            if (target.exists()) error("File already exists")
+            target.parentFile?.mkdirs()
+            if (!target.createNewFile()) error("Could not create file")
             target
         }
     }
@@ -183,7 +204,9 @@ object FileRepository {
     suspend fun createZip(sources: List<File>, destZip: File): Result<File> =
         withContext(Dispatchers.IO) {
             runCatching {
-                ZipOutputStream(BufferedOutputStream(FileOutputStream(destZip), 65536)).apply { setLevel(Deflater.BEST_SPEED) }.use { zos ->
+                ZipOutputStream(BufferedOutputStream(FileOutputStream(destZip), 65536)).apply {
+                    setLevel(Deflater.BEST_SPEED)
+                }.use { zos ->
                     for (src in sources) {
                         addToZip(zos, src, src.name)
                     }
@@ -254,7 +277,7 @@ object FileRepository {
                 } else if (ext == "gz") {
                     val outName = archive.name.removeSuffix(".gz").ifBlank { "extracted" }
                     val outFile = File(destDir, outName)
-                    GZIPInputStream(BufferedInputStream(FileInputStream(archive))).use { input ->
+                    GZIPInputStream(BufferedInputStream(FileInputStream(archive), 65536)).use { input ->
                         BufferedOutputStream(FileOutputStream(outFile), 65536).use { output ->
                             input.copyTo(output, 65536)
                         }
@@ -267,16 +290,108 @@ object FileRepository {
             }
         }
 
-    suspend fun readTextPreview(file: File, maxBytes: Int = 65536): Result<String> =
+    suspend fun readTextFile(file: File, maxBytes: Int = MAX_EDIT_BYTES): Result<TextLoadResult> =
         withContext(Dispatchers.IO) {
             runCatching {
-                val len = file.length().coerceAtMost(maxBytes.toLong()).toInt()
-                val buf = ByteArray(len)
-                FileInputStream(file).use { it.read(buf) }
-                val text = String(buf, Charsets.UTF_8)
-                if (file.length() > maxBytes) "$text\n\n… [truncated at 64 KB]" else text
+                val total = file.length()
+                val toRead = total.coerceAtMost(maxBytes.toLong()).toInt()
+                val buf = ByteArray(toRead)
+                var read = 0
+                FileInputStream(file).use { fis ->
+                    while (read < toRead) {
+                        val n = fis.read(buf, read, toRead - read)
+                        if (n <= 0) break
+                        read += n
+                    }
+                }
+                TextLoadResult(
+                    content = String(buf, 0, read, Charsets.UTF_8),
+                    truncated = total > maxBytes,
+                    totalBytes = total
+                )
             }
         }
+
+    suspend fun writeTextFile(file: File, content: String): Result<Unit> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val bytes = content.toByteArray(Charsets.UTF_8)
+                val parent = file.parentFile
+                parent?.mkdirs()
+                val tmp = if (parent != null) File(parent, ".${file.name}.tmp") else null
+                if (tmp != null) {
+                    FileOutputStream(tmp).use { it.write(bytes) }
+                    if (!tmp.renameTo(file)) {
+                        FileOutputStream(file).use { it.write(bytes) }
+                        tmp.delete()
+                    }
+                } else {
+                    FileOutputStream(file).use { it.write(bytes) }
+                }
+            }
+        }
+
+    suspend fun readTextFromUri(context: Context, uri: Uri, maxBytes: Int = MAX_EDIT_BYTES): Result<TextLoadResult> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                context.contentResolver.openInputStream(uri)?.use { stream ->
+                    val out = java.io.ByteArrayOutputStream()
+                    val buf = ByteArray(16384)
+                    var total = 0L
+                    var truncated = false
+                    while (true) {
+                        val n = stream.read(buf)
+                        if (n <= 0) break
+                        if (total + n > maxBytes) {
+                            val remain = (maxBytes - total).toInt().coerceAtLeast(0)
+                            if (remain > 0) out.write(buf, 0, remain)
+                            truncated = true
+                            total += n
+                            break
+                        }
+                        out.write(buf, 0, n)
+                        total += n
+                    }
+                    TextLoadResult(out.toString("UTF-8"), truncated, total)
+                } ?: error("Cannot open stream")
+            }
+        }
+
+    suspend fun writeTextToUri(context: Context, uri: Uri, content: String): Result<Unit> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                context.contentResolver.openOutputStream(uri, "wt")?.use { out ->
+                    out.write(content.toByteArray(Charsets.UTF_8))
+                } ?: error("Read-only URI")
+            }
+        }
+
+    suspend fun copyUriToCacheFile(context: Context, uri: Uri, fallbackName: String): Result<File> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val safeName = fallbackName.replace(Regex("[^A-Za-z0-9._-]"), "_")
+                val target = File(context.cacheDir, "open_${System.currentTimeMillis()}_$safeName")
+                context.contentResolver.openInputStream(uri)?.use { input ->
+                    BufferedOutputStream(FileOutputStream(target), 65536).use { output ->
+                        input.copyTo(output, 65536)
+                    }
+                } ?: error("Cannot read URI")
+                target
+            }
+        }
+
+    fun queryDisplayName(context: Context, uri: Uri): String {
+        if (uri.scheme == "file") {
+            return uri.lastPathSegment ?: "document"
+        }
+        return try {
+            context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                if (c.moveToFirst()) c.getString(0) else null
+            } ?: uri.lastPathSegment ?: "document"
+        } catch (_: Exception) {
+            uri.lastPathSegment ?: "document"
+        }
+    }
 
     private fun uniqueTarget(dir: File, name: String): File {
         var candidate = File(dir, name)

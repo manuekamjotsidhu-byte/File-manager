@@ -9,16 +9,14 @@ import android.os.Environment
 import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -44,9 +42,9 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items as gridItems
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.ChevronRight
@@ -62,6 +60,7 @@ import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.FolderZip
 import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.NoteAdd
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Share
@@ -74,6 +73,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -107,8 +107,8 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.FileProvider
 import com.corefiles.app.data.AioRepository
 import com.corefiles.app.data.ArchiveEntryInfo
-import com.corefiles.app.data.DocumentEngine
 import com.corefiles.app.data.CleanupReport
+import com.corefiles.app.data.DocumentEngine
 import com.corefiles.app.data.FileCategory
 import com.corefiles.app.data.FileItem
 import com.corefiles.app.data.FileRepository
@@ -118,10 +118,10 @@ import com.corefiles.app.data.StorageStats
 import com.corefiles.app.ui.components.ArchiveInspectorDialog
 import com.corefiles.app.ui.components.FileGridCard
 import com.corefiles.app.ui.components.FileRowCard
-import com.corefiles.app.ui.components.ImagePreviewDialog
-import com.corefiles.app.ui.components.PdfViewerDialog
 import com.corefiles.app.ui.components.TextInputDialog
-import com.corefiles.app.ui.components.TextPreviewDialog
+import com.corefiles.app.ui.screens.CodeEditorScreen
+import com.corefiles.app.ui.screens.FullImageViewerScreen
+import com.corefiles.app.ui.screens.FullPdfViewerScreen
 import com.corefiles.app.ui.screens.HomeDashboardScreen
 import com.corefiles.app.ui.screens.ToolsHubScreen
 import com.corefiles.app.ui.theme.CoreColors
@@ -136,8 +136,25 @@ private enum class AppTab(val label: String, val icon: ImageVector) {
     TOOLS("Tools", Icons.Rounded.Build)
 }
 
+private data class EditorSession(
+    val file: File?,
+    val uri: Uri?,
+    val name: String,
+    val extension: String,
+    val content: String,
+    val totalBytes: Long,
+    val truncated: Boolean,
+    val canWrite: Boolean
+)
+
+private data class ExternalViewerTarget(
+    val uri: Uri,
+    val mimeType: String?
+)
+
 class MainActivity : ComponentActivity() {
     private val hasPermissionState = mutableStateOf(false)
+    private val externalTargetState = mutableStateOf<ExternalViewerTarget?>(null)
 
     private val legacyPermLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
@@ -147,12 +164,19 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         hasPermissionState.value = checkStoragePermission()
+        handleIncomingIntent(intent)
 
         setContent {
             CoreFilesTheme {
                 val hasPerm by hasPermissionState
-                if (hasPerm) {
-                    CoreFilesApp()
+                val externalTarget by externalTargetState
+                if (hasPerm || externalTarget != null) {
+                    CoreFilesApp(
+                        externalTarget = externalTarget,
+                        onExternalTargetHandled = { externalTargetState.value = null },
+                        hasStoragePermission = hasPerm,
+                        onRequestPermission = { requestStoragePermission() }
+                    )
                 } else {
                     PermissionOnboardingScreen(onGrant = { requestStoragePermission() })
                 }
@@ -160,9 +184,23 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleIncomingIntent(intent)
+    }
+
     override fun onResume() {
         super.onResume()
         hasPermissionState.value = checkStoragePermission()
+    }
+
+    private fun handleIncomingIntent(intent: Intent?) {
+        val action = intent?.action ?: return
+        if (action == Intent.ACTION_VIEW || action == Intent.ACTION_EDIT) {
+            val data = intent.data ?: return
+            externalTargetState.value = ExternalViewerTarget(data, intent.type)
+        }
     }
 
     private fun checkStoragePermission(): Boolean =
@@ -186,58 +224,50 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun PermissionOnboardingScreen(onGrant: () -> Unit) {
     Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(CoreColors.Bg)
-            .statusBarsPadding()
-            .navigationBarsPadding()
-            .padding(28.dp),
+        modifier = Modifier.fillMaxSize().background(CoreColors.Bg).statusBarsPadding().navigationBarsPadding().padding(28.dp),
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Box(
-            modifier = Modifier
-                .size(76.dp)
-                .clip(RoundedCornerShape(24.dp))
-                .background(CoreColors.TerracottaSoft)
-                .border(1.dp, CoreColors.Terracotta.copy(alpha = 0.45f), RoundedCornerShape(24.dp)),
+            modifier = Modifier.size(64.dp).clip(RoundedCornerShape(16.dp)).background(CoreColors.TerracottaSoft).border(1.dp, CoreColors.Terracotta.copy(alpha = 0.45f), RoundedCornerShape(16.dp)),
             contentAlignment = Alignment.Center
         ) {
-            Icon(Icons.Rounded.FolderOpen, contentDescription = null, tint = CoreColors.Terracotta, modifier = Modifier.size(38.dp))
+            Icon(Icons.Rounded.FolderOpen, contentDescription = null, tint = CoreColors.Terracotta, modifier = Modifier.size(32.dp))
         }
-        Spacer(Modifier.height(22.dp))
-        Text("CoreFiles", style = MaterialTheme.typography.headlineSmall.copy(fontSize = 28.sp))
-        Spacer(Modifier.height(6.dp))
+        Spacer(Modifier.height(18.dp))
+        Text("CoreFiles", style = MaterialTheme.typography.headlineSmall.copy(fontSize = 26.sp))
+        Spacer(Modifier.height(4.dp))
+        Text("RUST CORE · EDITOR · PDF · ARCHIVES", style = MaterialTheme.typography.labelSmall.copy(color = CoreColors.Terracotta, letterSpacing = 1.2.sp))
+        Spacer(Modifier.height(14.dp))
         Text(
-            "ALL-IN-ONE · SCANNER · DOCS · ARCHIVES",
-            style = MaterialTheme.typography.labelSmall.copy(color = CoreColors.Terracotta, letterSpacing = 1.4.sp)
-        )
-        Spacer(Modifier.height(16.dp))
-        Text(
-            "Grant All Files Access to use the dashboard, smart categories, archive engine, cleaner, trash, PDF viewer, and document scanner.",
+            "Grant All Files Access to browse storage, edit code & config files, scan & view PDFs, and manage archives.",
             style = MaterialTheme.typography.bodyMedium.copy(color = CoreColors.TextSecondary)
         )
-        Spacer(Modifier.height(26.dp))
+        Spacer(Modifier.height(24.dp))
         Button(
             onClick = onGrant,
-            shape = RoundedCornerShape(14.dp),
+            shape = RoundedCornerShape(10.dp),
             colors = ButtonDefaults.buttonColors(containerColor = CoreColors.Terracotta, contentColor = Color(0xFF141210)),
-            modifier = Modifier.fillMaxWidth().height(52.dp)
-        ) {
-            Text("Grant Storage Access", fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
-        }
+            modifier = Modifier.fillMaxWidth().height(48.dp)
+        ) { Text("Grant Storage Access", fontWeight = FontWeight.SemiBold, fontSize = 14.5.sp) }
     }
 }
 
 private val TEXT_EXTENSIONS = setOf(
     "txt", "md", "log", "json", "xml", "yaml", "yml", "ini", "conf", "env", "toml",
-    "sh", "py", "kt", "java", "js", "ts", "tsx", "jsx", "css", "html", "sql", "c", "cpp", "rs", "go", "csv"
+    "sh", "py", "kt", "kts", "java", "js", "mjs", "ts", "tsx", "jsx", "css", "scss", "html", "htm",
+    "sql", "c", "h", "cpp", "hpp", "rs", "go", "php", "rb", "lua", "csv", "properties", "gradle"
 )
 private val IMAGE_EXTENSIONS = setOf("jpg", "jpeg", "png", "webp", "bmp", "gif")
 private val ARCHIVE_EXTENSIONS = setOf("zip", "jar", "apk", "gz")
 
 @Composable
-private fun CoreFilesApp() {
+private fun CoreFilesApp(
+    externalTarget: ExternalViewerTarget?,
+    onExternalTargetHandled: () -> Unit,
+    hasStoragePermission: Boolean,
+    onRequestPermission: () -> Unit
+) {
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
@@ -248,12 +278,13 @@ private fun CoreFilesApp() {
     var activeCategory by remember { mutableStateOf<FileCategory?>(null) }
     var activeTool by remember { mutableStateOf<String?>(null) }
 
-    var homeSnapshot by remember {
-        mutableStateOf(HomeSnapshot(StorageStats(0L, 0L, 0L), emptyList(), emptyList(), emptyMap()))
-    }
+    var homeSnapshot by remember { mutableStateOf(HomeSnapshot(StorageStats(0L, 0L, 0L), emptyList(), emptyList(), emptyMap())) }
     var cleanupReport by remember { mutableStateOf<CleanupReport?>(null) }
     var trashItems by remember { mutableStateOf<List<FileItem>>(emptyList()) }
-    var previewPdf by remember { mutableStateOf<File?>(null) }
+
+    var editorSession by remember { mutableStateOf<EditorSession?>(null) }
+    var pdfSession by remember { mutableStateOf<Pair<File, String>?>(null) }
+    var imageSession by remember { mutableStateOf<Pair<File, String>?>(null) }
     var pendingScanFile by remember { mutableStateOf<File?>(null) }
 
     var currentDir by remember { mutableStateOf(rootDir) }
@@ -262,6 +293,7 @@ private fun CoreFilesApp() {
 
     var sortMode by remember { mutableStateOf(SortMode.NAME) }
     var showSortMenu by remember { mutableStateOf(false) }
+    var showCreateMenu by remember { mutableStateOf(false) }
     var showHidden by remember { mutableStateOf(false) }
     var isGrid by remember { mutableStateOf(false) }
     var showSearch by remember { mutableStateOf(false) }
@@ -272,28 +304,122 @@ private fun CoreFilesApp() {
     var clipboardMove by remember { mutableStateOf(false) }
 
     var showNewFolderDialog by remember { mutableStateOf(false) }
+    var showNewFileDialog by remember { mutableStateOf(false) }
     var renameTarget by remember { mutableStateOf<FileItem?>(null) }
     var showZipDialog by remember { mutableStateOf(false) }
     var inspectArchive by remember { mutableStateOf<FileItem?>(null) }
     var archiveEntries by remember { mutableStateOf<List<ArchiveEntryInfo>>(emptyList()) }
-    var previewText by remember { mutableStateOf<Pair<String, String>?>(null) }
-    var previewImage by remember { mutableStateOf<File?>(null) }
+
+    fun shareFile(file: File) {
+        try {
+            val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+            context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply {
+                type = "*/*"
+                putExtra(Intent.EXTRA_STREAM, uri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }, "Share ${file.name}"))
+        } catch (_: Exception) {}
+    }
+
+    fun openTextEditorForFile(file: File) {
+        scope.launch {
+            FileRepository.readTextFile(file)
+                .onSuccess { res ->
+                    editorSession = EditorSession(
+                        file = file,
+                        uri = null,
+                        name = file.name,
+                        extension = file.extension.lowercase(Locale.ROOT),
+                        content = res.content,
+                        totalBytes = res.totalBytes,
+                        truncated = res.truncated,
+                        canWrite = file.canWrite()
+                    )
+                }
+                .onFailure { snackbarHostState.showSnackbar("Open failed: ${it.message}") }
+        }
+    }
 
     fun refreshAll() {
+        if (!hasStoragePermission) return
         scope.launch {
             isLoading = true
             homeSnapshot = AioRepository.scanHome()
             trashItems = AioRepository.listTrash(context)
-            items = if (activeCategory != null) {
-                homeSnapshot.allCategorized[activeCategory].orEmpty()
-            } else {
-                FileRepository.listDirectory(currentDir, sortMode, showHidden)
-            }
+            items = if (activeCategory != null) homeSnapshot.allCategorized[activeCategory].orEmpty()
+            else FileRepository.listDirectory(currentDir, sortMode, showHidden)
             isLoading = false
         }
     }
 
-    LaunchedEffect(Unit) { refreshAll() }
+    LaunchedEffect(externalTarget) {
+        val target = externalTarget ?: return@LaunchedEffect
+        val uri = target.uri
+        val name = FileRepository.queryDisplayName(context, uri)
+        val ext = name.substringAfterLast(".", "").lowercase(Locale.ROOT)
+        val mime = target.mimeType?.lowercase(Locale.ROOT).orEmpty()
+        onExternalTargetHandled()
+
+        when {
+            mime == "application/pdf" || ext == "pdf" -> {
+                if (uri.scheme == "file" && uri.path != null) {
+                    pdfSession = File(uri.path!!) to name
+                } else {
+                    FileRepository.copyUriToCacheFile(context, uri, name)
+                        .onSuccess { pdfSession = it to name }
+                        .onFailure { snackbarHostState.showSnackbar("PDF open failed: ${it.message}") }
+                }
+            }
+            mime.startsWith("image/") || ext in IMAGE_EXTENSIONS -> {
+                if (uri.scheme == "file" && uri.path != null) {
+                    imageSession = File(uri.path!!) to name
+                } else {
+                    FileRepository.copyUriToCacheFile(context, uri, name)
+                        .onSuccess { imageSession = it to name }
+                        .onFailure { snackbarHostState.showSnackbar("Image open failed: ${it.message}") }
+                }
+            }
+            mime.contains("zip") || mime.contains("gzip") || mime.contains("java-archive") || ext in ARCHIVE_EXTENSIONS -> {
+                val cached = if (uri.scheme == "file" && uri.path != null) Result.success(File(uri.path!!))
+                else FileRepository.copyUriToCacheFile(context, uri, name)
+                cached.onSuccess { f ->
+                    inspectArchive = FileItem(f, name, f.absolutePath, false, f.length(), 0, f.lastModified(), ext)
+                    archiveEntries = emptyList()
+                    if (ext != "gz") FileRepository.listZipEntries(f).onSuccess { archiveEntries = it }
+                }.onFailure { snackbarHostState.showSnackbar("Archive open failed: ${it.message}") }
+            }
+            else -> {
+                val localFile = if (uri.scheme == "file" && uri.path != null) File(uri.path!!) else null
+                if (localFile != null && localFile.exists()) {
+                    openTextEditorForFile(localFile)
+                } else {
+                    FileRepository.readTextFromUri(context, uri)
+                        .onSuccess { res ->
+                            editorSession = EditorSession(
+                                file = null,
+                                uri = uri,
+                                name = name,
+                                extension = ext.ifBlank { if (mime.contains("json")) "json" else "txt" },
+                                content = res.content,
+                                totalBytes = res.totalBytes,
+                                truncated = res.truncated,
+                                canWrite = true
+                            )
+                        }
+                        .onFailure { snackbarHostState.showSnackbar("Open failed: ${it.message}") }
+                }
+            }
+        }
+    }
+
+    LaunchedEffect(hasStoragePermission) { if (hasStoragePermission) refreshAll() }
+    LaunchedEffect(currentDir, sortMode, showHidden, activeCategory, hasStoragePermission) {
+        if (!hasStoragePermission) return@LaunchedEffect
+        isLoading = true
+        items = if (activeCategory != null) homeSnapshot.allCategorized[activeCategory].orEmpty()
+        else FileRepository.listDirectory(currentDir, sortMode, showHidden)
+        isLoading = false
+    }
 
     val scanLauncher = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
         val raw = pendingScanFile
@@ -305,7 +431,7 @@ private fun CoreFilesApp() {
                     .onSuccess { pdf ->
                         raw.delete()
                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                        previewPdf = pdf
+                        pdfSession = pdf to pdf.name
                         snackbarHostState.showSnackbar("Saved ${pdf.name}")
                         refreshAll()
                     }
@@ -330,14 +456,59 @@ private fun CoreFilesApp() {
         }
     }
 
-    LaunchedEffect(currentDir, sortMode, showHidden, activeCategory) {
-        isLoading = true
-        items = if (activeCategory != null) {
-            homeSnapshot.allCategorized[activeCategory].orEmpty()
-        } else {
-            FileRepository.listDirectory(currentDir, sortMode, showHidden)
-        }
-        isLoading = false
+    editorSession?.let { session ->
+        CodeEditorScreen(
+            fileName = session.name,
+            extension = session.extension,
+            initialContent = session.content,
+            totalBytes = session.totalBytes,
+            truncated = session.truncated,
+            canWrite = session.canWrite,
+            onBack = { editorSession = null; refreshAll() },
+            onSave = { newText ->
+                scope.launch {
+                    val res = when {
+                        session.file != null -> FileRepository.writeTextFile(session.file, newText)
+                        session.uri != null -> FileRepository.writeTextToUri(context, session.uri, newText)
+                        else -> Result.failure(IllegalStateException("No target"))
+                    }
+                    res.onSuccess {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        snackbarHostState.showSnackbar("Saved ${session.name}")
+                        refreshAll()
+                    }.onFailure {
+                        snackbarHostState.showSnackbar("Save failed: ${it.message}")
+                    }
+                }
+            },
+            onShare = {
+                session.file?.let { shareFile(it) } ?: session.uri?.let { u ->
+                    try {
+                        context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply {
+                            type = "text/plain"
+                            putExtra(Intent.EXTRA_STREAM, u)
+                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        }, "Share ${session.name}"))
+                    } catch (_: Exception) {}
+                }
+            }
+        )
+        return
+    }
+
+    pdfSession?.let { (pdf, name) ->
+        FullPdfViewerScreen(file = pdf, displayName = name, onBack = { pdfSession = null }, onShare = { shareFile(pdf) })
+        return
+    }
+
+    imageSession?.let { (img, name) ->
+        FullImageViewerScreen(file = img, displayName = name, onBack = { imageSession = null }, onShare = { shareFile(img) })
+        return
+    }
+
+    if (!hasStoragePermission) {
+        PermissionOnboardingScreen(onGrant = onRequestPermission)
+        return
     }
 
     val isAtRoot = currentDir.absolutePath == rootDir.absolutePath
@@ -345,10 +516,7 @@ private fun CoreFilesApp() {
         when {
             selectedPaths.isNotEmpty() -> selectedPaths = emptySet()
             showSearch -> { showSearch = false; searchQuery = "" }
-            activeTab == AppTab.FILES && activeCategory != null -> {
-                activeCategory = null
-                activeTab = AppTab.HOME
-            }
+            activeTab == AppTab.FILES && activeCategory != null -> { activeCategory = null; activeTab = AppTab.HOME }
             activeTab == AppTab.FILES && !isAtRoot -> currentDir.parentFile?.let { currentDir = it }
             activeTab != AppTab.HOME -> activeTab = AppTab.HOME
         }
@@ -377,29 +545,25 @@ private fun CoreFilesApp() {
                 inspectArchive = item
                 archiveEntries = emptyList()
                 if (item.extension != "gz") {
-                    scope.launch {
-                        FileRepository.listZipEntries(item.file).onSuccess { archiveEntries = it }
-                    }
+                    scope.launch { FileRepository.listZipEntries(item.file).onSuccess { archiveEntries = it } }
                 }
             }
-            item.extension == "pdf" -> previewPdf = item.file
-            item.extension in IMAGE_EXTENSIONS -> previewImage = item.file
-            item.extension in TEXT_EXTENSIONS -> {
-                scope.launch {
-                    FileRepository.readTextPreview(item.file)
-                        .onSuccess { previewText = item.name to it }
-                        .onFailure { snackbarHostState.showSnackbar("Preview failed: ${it.message}") }
-                }
-            }
+            item.extension == "pdf" -> pdfSession = item.file to item.name
+            item.extension in IMAGE_EXTENSIONS -> imageSession = item.file to item.name
+            item.extension in TEXT_EXTENSIONS -> openTextEditorForFile(item.file)
             else -> {
-                try {
-                    val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", item.file)
-                    context.startActivity(Intent.createChooser(Intent(Intent.ACTION_VIEW).apply {
-                        setDataAndType(uri, "*/*")
-                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                    }, "Open ${item.name}"))
-                } catch (_: Exception) {
-                    scope.launch { snackbarHostState.showSnackbar("No app to open ${item.name}") }
+                if (item.sizeBytes in 0..FileRepository.MAX_EDIT_BYTES.toLong()) {
+                    openTextEditorForFile(item.file)
+                } else {
+                    try {
+                        val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", item.file)
+                        context.startActivity(Intent.createChooser(Intent(Intent.ACTION_VIEW).apply {
+                            setDataAndType(uri, "*/*")
+                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        }, "Open ${item.name}"))
+                    } catch (_: Exception) {
+                        scope.launch { snackbarHostState.showSnackbar("No app to open ${item.name}") }
+                    }
                 }
             }
         }
@@ -413,305 +577,235 @@ private fun CoreFilesApp() {
     Scaffold(
         containerColor = CoreColors.Bg,
         snackbarHost = { SnackbarHost(snackbarHostState) },
-        floatingActionButton = {
-            if (activeTab == AppTab.FILES && activeCategory == null && selectedPaths.isEmpty()) {
-                FloatingActionButton(
-                    onClick = { showNewFolderDialog = true },
-                    containerColor = CoreColors.Terracotta,
-                    contentColor = Color(0xFF141210),
-                    shape = CircleShape,
-                    modifier = Modifier.padding(bottom = 72.dp)
+        bottomBar = {
+            Column(modifier = Modifier.fillMaxWidth().background(Color(0xFF141412)).navigationBarsPadding()) {
+                HorizontalDivider(color = CoreColors.Border, thickness = 1.dp)
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
+                    horizontalArrangement = Arrangement.SpaceEvenly,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(Icons.Rounded.CreateNewFolder, contentDescription = "New Folder")
+                    AppTab.entries.forEach { tab ->
+                        val selected = activeTab == tab
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(if (selected) CoreColors.TerracottaSoft else Color.Transparent)
+                                .clickable { activeTab = tab }
+                                .padding(horizontal = 24.dp, vertical = 6.dp)
+                        ) {
+                            Icon(tab.icon, contentDescription = tab.label, tint = if (selected) CoreColors.Terracotta else CoreColors.TextMuted, modifier = Modifier.size(20.dp))
+                            Spacer(Modifier.height(2.dp))
+                            Text(
+                                tab.label,
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    color = if (selected) CoreColors.TextPrimary else CoreColors.TextMuted,
+                                    fontFamily = FontFamily.SansSerif,
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                    fontSize = 11.sp
+                                )
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        floatingActionButton = {
+            if (activeTab == AppTab.FILES && activeCategory == null && selectedPaths.isEmpty() && clipboardFiles.isEmpty()) {
+                Box {
+                    FloatingActionButton(
+                        onClick = { showCreateMenu = true },
+                        containerColor = CoreColors.Terracotta,
+                        contentColor = Color(0xFF141210),
+                        shape = RoundedCornerShape(14.dp)
+                    ) { Icon(Icons.Rounded.Add, contentDescription = "Create") }
+                    DropdownMenu(expanded = showCreateMenu, onDismissRequest = { showCreateMenu = false }, containerColor = CoreColors.SurfaceElevated) {
+                        DropdownMenuItem(
+                            text = { Text("New Code / Text File", color = CoreColors.TextPrimary) },
+                            leadingIcon = { Icon(Icons.Rounded.NoteAdd, contentDescription = null, tint = CoreColors.Steel) },
+                            onClick = { showCreateMenu = false; showNewFileDialog = true }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("New Folder", color = CoreColors.TextPrimary) },
+                            leadingIcon = { Icon(Icons.Rounded.CreateNewFolder, contentDescription = null, tint = CoreColors.Terracotta) },
+                            onClick = { showCreateMenu = false; showNewFolderDialog = true }
+                        )
+                    }
                 }
             }
         }
     ) { innerPadding ->
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
-        ) {
-            AnimatedContent(
-                targetState = activeTab,
-                transitionSpec = { fadeIn() togetherWith fadeOut() },
-                label = "mainTab",
-                modifier = Modifier.fillMaxSize()
-            ) { tab ->
+        Box(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
+            AnimatedContent(targetState = activeTab, transitionSpec = { fadeIn() togetherWith fadeOut() }, label = "tab", modifier = Modifier.fillMaxSize()) { tab ->
                 when (tab) {
-                    AppTab.HOME -> {
-                        HomeDashboardScreen(
-                            snapshot = homeSnapshot,
-                            onOpenSearch = {
-                                activeCategory = null
-                                activeTab = AppTab.FILES
-                                showSearch = true
-                            },
-                            onOpenBrowse = { sub ->
-                                activeCategory = null
-                                val target = if (sub.isEmpty()) rootDir else File(rootDir, sub)
-                                currentDir = if (target.exists()) target else rootDir
-                                activeTab = AppTab.FILES
-                            },
-                            onOpenCategory = { cat ->
-                                activeCategory = cat
-                                activeTab = AppTab.FILES
-                            },
-                            onOpenRecentFile = { item -> openItem(item) },
-                            onOpenTool = { tool ->
-                                if (tool == "scanner") {
-                                    launchDocumentScanner()
-                                } else {
-                                    activeTool = tool
-                                    activeTab = AppTab.TOOLS
-                                    if (tool == "cleanup") {
-                                        scope.launch { cleanupReport = AioRepository.scanCleanup() }
+                    AppTab.HOME -> HomeDashboardScreen(
+                        snapshot = homeSnapshot,
+                        onOpenSearch = { activeCategory = null; activeTab = AppTab.FILES; showSearch = true },
+                        onOpenBrowse = { sub ->
+                            activeCategory = null
+                            val t = if (sub.isEmpty()) rootDir else File(rootDir, sub)
+                            currentDir = if (t.exists()) t else rootDir
+                            activeTab = AppTab.FILES
+                        },
+                        onOpenCategory = { cat -> activeCategory = cat; activeTab = AppTab.FILES },
+                        onOpenRecentFile = { item -> openItem(item) },
+                        onOpenTool = { tool ->
+                            if (tool == "scanner") launchDocumentScanner()
+                            else {
+                                activeTool = tool
+                                activeTab = AppTab.TOOLS
+                                if (tool == "cleanup") scope.launch { cleanupReport = AioRepository.scanCleanup() }
+                            }
+                        }
+                    )
+
+                    AppTab.FILES -> Column(modifier = Modifier.fillMaxSize()) {
+                        Row(modifier = Modifier.fillMaxWidth().background(CoreColors.Surface).padding(horizontal = 10.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            if (!isAtRoot || activeCategory != null) {
+                                IconButton(onClick = {
+                                    if (activeCategory != null) { activeCategory = null; activeTab = AppTab.HOME }
+                                    else currentDir.parentFile?.let { currentDir = it }
+                                }) { Icon(Icons.Rounded.ArrowBack, contentDescription = "Back", tint = CoreColors.TextPrimary) }
+                            }
+                            Column(modifier = Modifier.weight(1f).padding(start = if (isAtRoot && activeCategory == null) 6.dp else 0.dp)) {
+                                Text(activeCategory?.label ?: if (isAtRoot) "Storage" else currentDir.name, style = MaterialTheme.typography.headlineSmall.copy(fontSize = 19.sp), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text("${visibleItems.size} items · ${sortMode.label}", style = MaterialTheme.typography.labelSmall.copy(color = CoreColors.TextMuted))
+                            }
+                            IconButton(onClick = { showSearch = !showSearch; if (!showSearch) searchQuery = "" }) {
+                                Icon(if (showSearch) Icons.Rounded.Close else Icons.Rounded.Search, contentDescription = "Search", tint = CoreColors.TextSecondary)
+                            }
+                            IconButton(onClick = { isGrid = !isGrid }) {
+                                Icon(if (isGrid) Icons.Rounded.ViewAgenda else Icons.Rounded.GridView, contentDescription = "View", tint = CoreColors.TextSecondary)
+                            }
+                            Box {
+                                IconButton(onClick = { showSortMenu = true }) { Icon(Icons.Rounded.Sort, contentDescription = "Sort", tint = CoreColors.TextSecondary) }
+                                DropdownMenu(expanded = showSortMenu, onDismissRequest = { showSortMenu = false }, containerColor = CoreColors.SurfaceElevated) {
+                                    SortMode.entries.forEach { mode ->
+                                        DropdownMenuItem(text = { Text(mode.label, color = if (mode == sortMode) CoreColors.Terracotta else CoreColors.TextPrimary) }, onClick = { sortMode = mode; showSortMenu = false })
                                     }
+                                    DropdownMenuItem(
+                                        text = { Text(if (showHidden) "Hide dotfiles" else "Show dotfiles", color = CoreColors.TextSecondary) },
+                                        leadingIcon = { Icon(if (showHidden) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility, contentDescription = null, tint = CoreColors.TextSecondary) },
+                                        onClick = { showHidden = !showHidden; showSortMenu = false }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("Refresh", color = CoreColors.TextSecondary) },
+                                        leadingIcon = { Icon(Icons.Rounded.Refresh, contentDescription = null, tint = CoreColors.TextSecondary) },
+                                        onClick = { refreshAll(); showSortMenu = false }
+                                    )
                                 }
                             }
-                        )
-                    }
+                        }
+                        HorizontalDivider(color = CoreColors.Border, thickness = 1.dp)
 
-                    AppTab.FILES -> {
-                        Column(modifier = Modifier.fillMaxSize()) {
-                            // Top Bar
-                            Row(
-                                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically
+                        AnimatedVisibility(visible = showSearch) {
+                            OutlinedTextField(
+                                value = searchQuery,
+                                onValueChange = { searchQuery = it },
+                                placeholder = { Text("Filter items…", color = CoreColors.TextMuted) },
+                                singleLine = true,
+                                shape = RoundedCornerShape(9.dp),
+                                colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = CoreColors.Terracotta, unfocusedBorderColor = CoreColors.Border, focusedContainerColor = CoreColors.Surface, unfocusedContainerColor = CoreColors.Surface),
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp)
+                            )
+                        }
+
+                        if (activeCategory == null) {
+                            BreadcrumbRow(rootDir = rootDir, currentDir = currentDir, onJump = { currentDir = it })
+                            HorizontalDivider(color = CoreColors.Border.copy(alpha = 0.5f), thickness = 0.5.dp)
+                        }
+                        if (isLoading) {
+                            LinearProgressIndicator(color = CoreColors.Terracotta, trackColor = Color.Transparent, modifier = Modifier.fillMaxWidth().height(2.dp))
+                        }
+
+                        if (visibleItems.isEmpty() && !isLoading) {
+                            Column(modifier = Modifier.fillMaxSize().padding(32.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
+                                Icon(Icons.Rounded.FolderOpen, contentDescription = null, tint = CoreColors.TextMuted, modifier = Modifier.size(44.dp))
+                                Spacer(Modifier.height(10.dp))
+                                Text("No files here", style = MaterialTheme.typography.titleMedium.copy(color = CoreColors.TextSecondary))
+                            }
+                        } else if (isGrid) {
+                            LazyVerticalGrid(
+                                columns = GridCells.Adaptive(148.dp),
+                                contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 84.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.fillMaxSize()
                             ) {
-                                if (!isAtRoot || activeCategory != null) {
-                                    IconButton(onClick = {
-                                        if (activeCategory != null) {
-                                            activeCategory = null
-                                            activeTab = AppTab.HOME
-                                        } else {
-                                            currentDir.parentFile?.let { currentDir = it }
-                                        }
-                                    }) {
-                                        Icon(Icons.Rounded.ArrowBack, contentDescription = "Back", tint = CoreColors.TextPrimary)
-                                    }
-                                }
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = activeCategory?.label ?: if (isAtRoot) "Storage" else currentDir.name,
-                                        style = MaterialTheme.typography.headlineSmall,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Text(
-                                        text = "${visibleItems.size} items · ${sortMode.label}",
-                                        style = MaterialTheme.typography.labelSmall.copy(color = CoreColors.TextSecondary)
-                                    )
-                                }
-                                IconButton(onClick = { showSearch = !showSearch; if (!showSearch) searchQuery = "" }) {
-                                    Icon(if (showSearch) Icons.Rounded.Close else Icons.Rounded.Search, contentDescription = "Search", tint = CoreColors.TextPrimary)
-                                }
-                                IconButton(onClick = { isGrid = !isGrid }) {
-                                    Icon(if (isGrid) Icons.Rounded.ViewAgenda else Icons.Rounded.GridView, contentDescription = "View", tint = CoreColors.TextPrimary)
-                                }
-                                Box {
-                                    IconButton(onClick = { showSortMenu = true }) {
-                                        Icon(Icons.Rounded.Sort, contentDescription = "Sort", tint = CoreColors.TextPrimary)
-                                    }
-                                    DropdownMenu(
-                                        expanded = showSortMenu,
-                                        onDismissRequest = { showSortMenu = false },
-                                        containerColor = CoreColors.SurfaceElevated
-                                    ) {
-                                        SortMode.entries.forEach { mode ->
-                                            DropdownMenuItem(
-                                                text = { Text(mode.label, color = if (mode == sortMode) CoreColors.Terracotta else CoreColors.TextPrimary) },
-                                                onClick = { sortMode = mode; showSortMenu = false }
-                                            )
-                                        }
-                                        DropdownMenuItem(
-                                            text = { Text(if (showHidden) "Hide dotfiles" else "Show dotfiles", color = CoreColors.TextSecondary) },
-                                            leadingIcon = { Icon(if (showHidden) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility, contentDescription = null, tint = CoreColors.TextSecondary) },
-                                            onClick = { showHidden = !showHidden; showSortMenu = false }
-                                        )
-                                        DropdownMenuItem(
-                                            text = { Text("Refresh", color = CoreColors.TextSecondary) },
-                                            leadingIcon = { Icon(Icons.Rounded.Refresh, contentDescription = null, tint = CoreColors.TextSecondary) },
-                                            onClick = { refreshAll(); showSortMenu = false }
-                                        )
-                                    }
+                                gridItems(visibleItems, key = { it.path }) { item ->
+                                    FileGridCard(item = item, selected = item.path in selectedPaths, onClick = { openItem(item) }, onLongClick = { toggleSelect(item) })
                                 }
                             }
-
-                            AnimatedVisibility(visible = showSearch) {
-                                OutlinedTextField(
-                                    value = searchQuery,
-                                    onValueChange = { searchQuery = it },
-                                    placeholder = { Text("Filter items…", color = CoreColors.TextMuted) },
-                                    singleLine = true,
-                                    shape = RoundedCornerShape(14.dp),
-                                    colors = OutlinedTextFieldDefaults.colors(
-                                        focusedBorderColor = CoreColors.Terracotta,
-                                        unfocusedBorderColor = CoreColors.Border,
-                                        focusedContainerColor = CoreColors.Surface,
-                                        unfocusedContainerColor = CoreColors.Surface
-                                    ),
-                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp)
-                                )
-                            }
-
-                            if (activeCategory == null) {
-                                BreadcrumbRow(rootDir = rootDir, currentDir = currentDir, onJump = { currentDir = it })
-                            }
-
-                            if (isLoading) {
-                                LinearProgressIndicator(
-                                    color = CoreColors.Terracotta,
-                                    trackColor = Color.Transparent,
-                                    modifier = Modifier.fillMaxWidth().height(2.dp)
-                                )
-                            }
-
-                            if (visibleItems.isEmpty() && !isLoading) {
-                                Column(
-                                    modifier = Modifier.fillMaxSize().padding(32.dp),
-                                    verticalArrangement = Arrangement.Center,
-                                    horizontalAlignment = Alignment.CenterHorizontally
-                                ) {
-                                    Icon(Icons.Rounded.FolderOpen, contentDescription = null, tint = CoreColors.TextMuted, modifier = Modifier.size(48.dp))
-                                    Spacer(Modifier.height(10.dp))
-                                    Text("No files here", style = MaterialTheme.typography.titleMedium.copy(color = CoreColors.TextSecondary))
-                                }
-                            } else if (isGrid) {
-                                LazyVerticalGrid(
-                                    columns = GridCells.Adaptive(148.dp),
-                                    contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 6.dp, bottom = 112.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                                    modifier = Modifier.fillMaxSize()
-                                ) {
-                                    gridItems(visibleItems, key = { it.path }) { item ->
-                                        FileGridCard(item = item, selected = item.path in selectedPaths, onClick = { openItem(item) }, onLongClick = { toggleSelect(item) })
-                                    }
-                                }
-                            } else {
-                                LazyColumn(
-                                    contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 6.dp, bottom = 112.dp),
-                                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                                    modifier = Modifier.fillMaxSize()
-                                ) {
-                                    items(visibleItems, key = { it.path }) { item ->
-                                        FileRowCard(
-                                            item = item,
-                                            selected = item.path in selectedPaths,
-                                            onClick = { openItem(item) },
-                                            onLongClick = { toggleSelect(item) },
-                                            modifier = Modifier.animateItem()
-                                        )
-                                    }
+                        } else {
+                            LazyColumn(contentPadding = PaddingValues(bottom = 84.dp), modifier = Modifier.fillMaxSize()) {
+                                items(visibleItems, key = { it.path }) { item ->
+                                    FileRowCard(item = item, selected = item.path in selectedPaths, onClick = { openItem(item) }, onLongClick = { toggleSelect(item) }, modifier = Modifier.animateItem())
                                 }
                             }
                         }
                     }
 
-                    AppTab.TOOLS -> {
-                        ToolsHubScreen(
-                            trashCount = trashItems.size,
-                            cleanupReport = cleanupReport,
-                            trashItems = trashItems,
-                            activeTool = activeTool,
-                            onSelectTool = { activeTool = it },
-                            onLaunchScanner = { launchDocumentScanner() },
-                            onOpenDocuments = {
-                                activeCategory = FileCategory.DOCUMENTS
-                                activeTab = AppTab.FILES
-                            },
-                            onRunCleanupScan = {
-                                scope.launch { cleanupReport = AioRepository.scanCleanup() }
-                            },
-                            onCleanJunk = {
-                                val report = cleanupReport ?: return@ToolsHubScreen
-                                scope.launch {
-                                    val files = report.junkFiles.map { it.file } + report.emptyFolders
-                                    FileRepository.deleteFiles(files)
-                                        .onSuccess { snackbarHostState.showSnackbar("Cleaned $it item(s)") }
-                                    cleanupReport = AioRepository.scanCleanup()
-                                    refreshAll()
-                                }
-                            },
-                            onEmptyTrash = {
-                                scope.launch {
-                                    AioRepository.emptyTrash(context)
-                                        .onSuccess { snackbarHostState.showSnackbar("Emptied $it item(s)") }
-                                    refreshAll()
-                                }
-                            },
-                            onRestoreTrash = { item ->
-                                scope.launch {
-                                    AioRepository.restoreFromTrash(item.file)
-                                        .onSuccess { snackbarHostState.showSnackbar("Restored to Download/${it.name}") }
-                                    refreshAll()
-                                }
-                            },
-                            onOpenArchiveBrowse = {
-                                activeCategory = FileCategory.ARCHIVES
-                                activeTab = AppTab.FILES
+                    AppTab.TOOLS -> ToolsHubScreen(
+                        trashCount = trashItems.size,
+                        cleanupReport = cleanupReport,
+                        trashItems = trashItems,
+                        activeTool = activeTool,
+                        onSelectTool = { activeTool = it },
+                        onLaunchScanner = { launchDocumentScanner() },
+                        onOpenDocuments = { activeCategory = FileCategory.DOCUMENTS; activeTab = AppTab.FILES },
+                        onNewCodeFile = { showNewFileDialog = true },
+                        onOpenDefaultAppsSettings = {
+                            try {
+                                startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                                    data = Uri.parse("package:${context.packageName}")
+                                })
+                            } catch (_: Exception) {}
+                        },
+                        onRunCleanupScan = { scope.launch { cleanupReport = AioRepository.scanCleanup() } },
+                        onCleanJunk = {
+                            val r = cleanupReport ?: return@ToolsHubScreen
+                            scope.launch {
+                                FileRepository.deleteFiles(r.junkFiles.map { it.file } + r.emptyFolders)
+                                    .onSuccess { snackbarHostState.showSnackbar("Cleaned $it item(s)") }
+                                cleanupReport = AioRepository.scanCleanup()
+                                refreshAll()
                             }
-                        )
-                    }
+                        },
+                        onEmptyTrash = {
+                            scope.launch {
+                                AioRepository.emptyTrash(context).onSuccess { snackbarHostState.showSnackbar("Emptied $it item(s)") }
+                                refreshAll()
+                            }
+                        },
+                        onRestoreTrash = { item ->
+                            scope.launch {
+                                AioRepository.restoreFromTrash(item.file).onSuccess { snackbarHostState.showSnackbar("Restored to Download/${it.name}") }
+                                refreshAll()
+                            }
+                        },
+                        onOpenArchiveBrowse = { activeCategory = FileCategory.ARCHIVES; activeTab = AppTab.FILES }
+                    )
                 }
             }
 
-            // Floating Multi-Select Action Bar
-            AnimatedVisibility(
-                visible = selectedPaths.isNotEmpty(),
-                enter = slideInVertically { it } + fadeIn(),
-                exit = slideOutVertically { it } + fadeOut(),
-                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 84.dp, start = 12.dp, end = 12.dp)
-            ) {
+            AnimatedVisibility(visible = selectedPaths.isNotEmpty(), modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 10.dp, start = 12.dp, end = 12.dp)) {
                 val selectedItems = items.filter { it.path in selectedPaths }
                 Row(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(22.dp))
-                        .background(CoreColors.SurfaceElevated)
-                        .border(1.dp, CoreColors.BorderStrong, RoundedCornerShape(22.dp))
-                        .horizontalScroll(rememberScrollState())
-                        .padding(horizontal = 8.dp, vertical = 6.dp),
+                    modifier = Modifier.clip(RoundedCornerShape(12.dp)).background(CoreColors.SurfaceElevated).border(1.dp, CoreColors.BorderStrong, RoundedCornerShape(12.dp)).horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp, vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
-                    Text(
-                        "${selectedItems.size}",
-                        style = MaterialTheme.typography.titleMedium.copy(color = CoreColors.Terracotta, fontFamily = FontFamily.Monospace),
-                        modifier = Modifier.padding(horizontal = 10.dp)
-                    )
-                    ActionIcon(Icons.Rounded.ContentCopy, "Copy") {
-                        clipboardFiles = selectedItems.map { it.file }
-                        clipboardMove = false
-                        selectedPaths = emptySet()
-                    }
-                    ActionIcon(Icons.Rounded.DriveFileMove, "Move") {
-                        clipboardFiles = selectedItems.map { it.file }
-                        clipboardMove = true
-                        selectedPaths = emptySet()
-                    }
-                    if (selectedItems.size == 1) {
-                        ActionIcon(Icons.Rounded.DriveFileRenameOutline, "Rename") { renameTarget = selectedItems.first() }
-                    }
+                    Text("${selectedItems.size}", style = MaterialTheme.typography.titleMedium.copy(color = CoreColors.Terracotta, fontFamily = FontFamily.Monospace), modifier = Modifier.padding(horizontal = 8.dp))
+                    ActionIcon(Icons.Rounded.ContentCopy, "Copy") { clipboardFiles = selectedItems.map { it.file }; clipboardMove = false; selectedPaths = emptySet() }
+                    ActionIcon(Icons.Rounded.DriveFileMove, "Move") { clipboardFiles = selectedItems.map { it.file }; clipboardMove = true; selectedPaths = emptySet() }
+                    if (selectedItems.size == 1) ActionIcon(Icons.Rounded.DriveFileRenameOutline, "Rename") { renameTarget = selectedItems.first() }
                     ActionIcon(Icons.Rounded.FolderZip, "Zip") { showZipDialog = true }
-                    ActionIcon(Icons.Rounded.Share, "Share") {
-                        val first = selectedItems.firstOrNull()?.file
-                        if (first != null && first.isFile) {
-                            try {
-                                val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", first)
-                                context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply {
-                                    type = "*/*"
-                                    putExtra(Intent.EXTRA_STREAM, uri)
-                                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                                }, "Share"))
-                            } catch (_: Exception) {}
-                        }
-                    }
+                    ActionIcon(Icons.Rounded.Share, "Share") { selectedItems.firstOrNull()?.file?.takeIf { it.isFile }?.let { shareFile(it) } }
                     ActionIcon(Icons.Rounded.Delete, "Trash", tint = CoreColors.Danger) {
                         scope.launch {
                             AioRepository.moveToTrash(context, selectedItems.map { it.file })
                                 .onSuccess { snackbarHostState.showSnackbar("Moved $it item(s) to Trash") }
-                                .onFailure { snackbarHostState.showSnackbar("Failed: ${it.message}") }
                             selectedPaths = emptySet()
                             refreshAll()
                         }
@@ -720,19 +814,9 @@ private fun CoreFilesApp() {
                 }
             }
 
-            // Paste Pill
-            AnimatedVisibility(
-                visible = clipboardFiles.isNotEmpty() && selectedPaths.isEmpty() && activeTab == AppTab.FILES,
-                enter = slideInVertically { it } + fadeIn(),
-                exit = slideOutVertically { it } + fadeOut(),
-                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 84.dp)
-            ) {
+            AnimatedVisibility(visible = clipboardFiles.isNotEmpty() && selectedPaths.isEmpty() && activeTab == AppTab.FILES, modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 10.dp)) {
                 Row(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(20.dp))
-                        .background(CoreColors.SurfaceElevated)
-                        .border(1.dp, CoreColors.Terracotta.copy(alpha = 0.6f), RoundedCornerShape(20.dp))
-                        .padding(horizontal = 14.dp, vertical = 8.dp),
+                    modifier = Modifier.clip(RoundedCornerShape(12.dp)).background(CoreColors.SurfaceElevated).border(1.dp, CoreColors.Terracotta.copy(alpha = 0.6f), RoundedCornerShape(12.dp)).padding(horizontal = 12.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
@@ -746,158 +830,88 @@ private fun CoreFilesApp() {
                                 refreshAll()
                             }
                         },
+                        shape = RoundedCornerShape(8.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = CoreColors.Terracotta, contentColor = Color(0xFF141210)),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)
-                    ) {
-                        Icon(Icons.Rounded.ContentPaste, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("Paste", fontSize = 12.sp)
-                    }
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                    ) { Icon(Icons.Rounded.ContentPaste, contentDescription = null, modifier = Modifier.size(15.dp)); Spacer(Modifier.width(4.dp)); Text("Paste", fontSize = 12.sp) }
                     IconButton(onClick = { clipboardFiles = emptyList() }, modifier = Modifier.size(28.dp)) {
                         Icon(Icons.Rounded.Close, contentDescription = "Clear", tint = CoreColors.TextSecondary, modifier = Modifier.size(16.dp))
-                    }
-                }
-            }
-
-            // Floating Bottom Navigation Pill
-            Row(
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(bottom = 14.dp)
-                    .clip(RoundedCornerShape(26.dp))
-                    .background(Color(0xEE14161C))
-                    .border(1.dp, CoreColors.BorderStrong, RoundedCornerShape(26.dp))
-                    .padding(horizontal = 8.dp, vertical = 6.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                AppTab.entries.forEach { tab ->
-                    val selected = activeTab == tab
-                    Row(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(20.dp))
-                            .background(if (selected) CoreColors.TerracottaSoft else Color.Transparent)
-                            .clickable { activeTab = tab }
-                            .padding(horizontal = 18.dp, vertical = 9.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Icon(
-                            tab.icon,
-                            contentDescription = tab.label,
-                            tint = if (selected) CoreColors.Terracotta else CoreColors.TextSecondary,
-                            modifier = Modifier.size(19.dp)
-                        )
-                        Text(
-                            tab.label,
-                            style = MaterialTheme.typography.labelMedium.copy(
-                                color = if (selected) CoreColors.TextPrimary else CoreColors.TextSecondary,
-                                fontFamily = FontFamily.SansSerif,
-                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                                fontSize = 12.5.sp
-                            )
-                        )
                     }
                 }
             }
         }
     }
 
-    // Dialogs
     if (showNewFolderDialog) {
-        TextInputDialog(
-            title = "New Folder",
-            label = "Folder name",
-            initialValue = "",
-            confirmLabel = "Create",
-            onDismiss = { showNewFolderDialog = false },
-            onConfirm = { name ->
-                showNewFolderDialog = false
-                scope.launch {
-                    FileRepository.createFolder(currentDir, name)
-                        .onSuccess { snackbarHostState.showSnackbar("Created $name") }
-                        .onFailure { snackbarHostState.showSnackbar("Error: ${it.message}") }
-                    refreshAll()
-                }
+        TextInputDialog("New Folder", "Folder name", "", "Create", { showNewFolderDialog = false }) { name ->
+            showNewFolderDialog = false
+            scope.launch {
+                FileRepository.createFolder(currentDir, name).onSuccess { snackbarHostState.showSnackbar("Created $name") }.onFailure { snackbarHostState.showSnackbar("Error: ${it.message}") }
+                refreshAll()
             }
-        )
+        }
+    }
+
+    if (showNewFileDialog) {
+        TextInputDialog("New Code / Text File", "e.g. script.py, notes.md, config.json", "untitled.txt", "Create & Edit", { showNewFileDialog = false }) { name ->
+            showNewFileDialog = false
+            scope.launch {
+                val targetDir = if (activeTab == AppTab.FILES && activeCategory == null) currentDir else File(rootDir, "Documents").apply { mkdirs() }
+                FileRepository.createEmptyFile(targetDir, name).onSuccess { file ->
+                    refreshAll()
+                    openTextEditorForFile(file)
+                }.onFailure { snackbarHostState.showSnackbar("Error: ${it.message}") }
+            }
+        }
     }
 
     renameTarget?.let { target ->
-        TextInputDialog(
-            title = "Rename",
-            label = "New name",
-            initialValue = target.name,
-            confirmLabel = "Save",
-            onDismiss = { renameTarget = null },
-            onConfirm = { newName ->
-                renameTarget = null
-                selectedPaths = emptySet()
-                scope.launch {
-                    FileRepository.renameFile(target.file, newName)
-                        .onSuccess { snackbarHostState.showSnackbar("Renamed to $newName") }
-                        .onFailure { snackbarHostState.showSnackbar("Error: ${it.message}") }
-                    refreshAll()
-                }
+        TextInputDialog("Rename", "New name", target.name, "Save", { renameTarget = null }) { newName ->
+            renameTarget = null
+            selectedPaths = emptySet()
+            scope.launch {
+                FileRepository.renameFile(target.file, newName).onSuccess { snackbarHostState.showSnackbar("Renamed to $newName") }.onFailure { snackbarHostState.showSnackbar("Error: ${it.message}") }
+                refreshAll()
             }
-        )
+        }
     }
 
     if (showZipDialog) {
         val selectedFiles = items.filter { it.path in selectedPaths }.map { it.file }
-        TextInputDialog(
-            title = "Create ZIP Archive",
-            label = "Archive name",
-            initialValue = "archive.zip",
-            confirmLabel = "Compress",
-            onDismiss = { showZipDialog = false },
-            onConfirm = { name ->
-                showZipDialog = false
-                val zipName = if (name.lowercase(Locale.ROOT).endsWith(".zip")) name else "$name.zip"
-                scope.launch {
-                    FileRepository.createZip(selectedFiles, File(currentDir, zipName))
-                        .onSuccess {
-                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                            snackbarHostState.showSnackbar("Created $zipName")
-                        }
-                        .onFailure { snackbarHostState.showSnackbar("ZIP error: ${it.message}") }
-                    selectedPaths = emptySet()
-                    refreshAll()
-                }
+        TextInputDialog("Create ZIP Archive", "Archive name", "archive.zip", "Compress", { showZipDialog = false }) { name ->
+            showZipDialog = false
+            val zipName = if (name.lowercase(Locale.ROOT).endsWith(".zip")) name else "$name.zip"
+            scope.launch {
+                FileRepository.createZip(selectedFiles, File(currentDir, zipName)).onSuccess {
+                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    snackbarHostState.showSnackbar("Created $zipName")
+                }.onFailure { snackbarHostState.showSnackbar("ZIP error: ${it.message}") }
+                selectedPaths = emptySet()
+                refreshAll()
             }
-        )
+        }
     }
 
     inspectArchive?.let { arch ->
-        ArchiveInspectorDialog(
-            archiveName = arch.name,
-            entries = archiveEntries,
-            onDismiss = { inspectArchive = null },
-            onExtract = {
-                inspectArchive = null
-                val destName = arch.name.substringBeforeLast(".").ifBlank { "extracted" }
-                scope.launch {
-                    FileRepository.extractArchive(arch.file, File(currentDir, destName))
-                        .onSuccess {
-                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                            snackbarHostState.showSnackbar("Extracted $it file(s) to $destName/")
-                        }
-                        .onFailure { snackbarHostState.showSnackbar("Extract failed: ${it.message}") }
-                    refreshAll()
-                }
+        ArchiveInspectorDialog(arch.name, archiveEntries, { inspectArchive = null }) {
+            inspectArchive = null
+            val destName = arch.name.substringBeforeLast(".").ifBlank { "extracted" }
+            val destParent = arch.file.parentFile?.takeIf { it.canWrite() && it != context.cacheDir } ?: File(rootDir, "Download").apply { mkdirs() }
+            scope.launch {
+                FileRepository.extractArchive(arch.file, File(destParent, destName)).onSuccess {
+                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    snackbarHostState.showSnackbar("Extracted $it file(s) to $destName/")
+                }.onFailure { snackbarHostState.showSnackbar("Extract failed: ${it.message}") }
+                refreshAll()
             }
-        )
+        }
     }
-
-    previewText?.let { (name, content) -> TextPreviewDialog(fileName = name, content = content, onDismiss = { previewText = null }) }
-    previewImage?.let { img -> ImagePreviewDialog(file = img, onDismiss = { previewImage = null }) }
-    previewPdf?.let { pdf -> PdfViewerDialog(file = pdf, onDismiss = { previewPdf = null }) }
 }
 
 @Composable
 private fun ActionIcon(icon: ImageVector, contentDescription: String, tint: Color = CoreColors.TextPrimary, onClick: () -> Unit) {
-    IconButton(onClick = onClick, modifier = Modifier.size(38.dp)) {
-        Icon(icon, contentDescription = contentDescription, tint = tint, modifier = Modifier.size(20.dp))
+    IconButton(onClick = onClick, modifier = Modifier.size(36.dp)) {
+        Icon(icon, contentDescription = contentDescription, tint = tint, modifier = Modifier.size(19.dp))
     }
 }
 
@@ -916,27 +930,15 @@ private fun BreadcrumbRow(rootDir: File, currentDir: File, onJump: (File) -> Uni
         }
         list
     }
-    Row(
-        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 14.dp, vertical = 4.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
+    Row(modifier = Modifier.fillMaxWidth().background(CoreColors.Bg).horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
         segments.forEachIndexed { idx, (label, file) ->
             val isLast = idx == segments.lastIndex
             Text(
                 text = label,
-                style = MaterialTheme.typography.labelMedium.copy(
-                    color = if (isLast) CoreColors.Terracotta else CoreColors.TextSecondary,
-                    fontWeight = if (isLast) FontWeight.SemiBold else FontWeight.Normal
-                ),
-                modifier = Modifier
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(if (isLast) CoreColors.TerracottaSoft else Color.Transparent)
-                    .clickable { onJump(file) }
-                    .padding(horizontal = 8.dp, vertical = 4.dp)
+                style = MaterialTheme.typography.labelMedium.copy(color = if (isLast) CoreColors.Terracotta else CoreColors.TextSecondary, fontWeight = if (isLast) FontWeight.SemiBold else FontWeight.Normal),
+                modifier = Modifier.clip(RoundedCornerShape(6.dp)).background(if (isLast) CoreColors.TerracottaSoft else Color.Transparent).clickable { onJump(file) }.padding(horizontal = 7.dp, vertical = 3.dp)
             )
-            if (!isLast) {
-                Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = CoreColors.TextMuted, modifier = Modifier.size(14.dp))
-            }
+            if (!isLast) Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = CoreColors.TextMuted, modifier = Modifier.size(14.dp))
         }
     }
 }

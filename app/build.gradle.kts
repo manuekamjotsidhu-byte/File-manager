@@ -12,8 +12,8 @@ android {
         applicationId = "com.corefiles.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 2
-        versionName = "2026.2.0-rs"
+        versionCode = 3
+        versionName = "2026.3.0-rs"
         ndk {
             abiFilters += listOf("arm64-v8a")
         }
