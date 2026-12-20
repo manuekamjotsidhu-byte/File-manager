@@ -18,7 +18,16 @@ jobs:
         with:
           gradle-version: "8.9"
       - name: Build Debug APK
-        run: gradle assembleDebug --no-daemon --stacktrace
+        run: |
+          set -o pipefail
+          gradle assembleDebug --no-daemon 2>&1 | tee build.log
+      - name: Publish failure log
+        if: failure()
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: build-log
+          name: Build Log
+          files: build.log
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
