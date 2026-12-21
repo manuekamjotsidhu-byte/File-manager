@@ -377,7 +377,7 @@ private fun CoreFilesApp(
         if (!hasStoragePermission) return
         scope.launch {
             if (showBar) isLoading = true
-            homeSnapshot = AioRepository.scanHome()
+            homeSnapshot = AioRepository.scanHome(context)
             trashItems = AioRepository.listTrash(context)
             items = if (activeCategory != null) homeSnapshot.allCategorized[activeCategory].orEmpty()
             else FileRepository.listDirectory(currentDir, sortMode, showHidden)

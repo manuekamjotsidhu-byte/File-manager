@@ -1,18 +1,19 @@
 package com.corefiles.app.data
 
 import android.content.Context
+import android.provider.MediaStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.Locale
 
 enum class FileCategory(val label: String, val extensions: Set<String>) {
-    IMAGES("Images", setOf("jpg", "jpeg", "png", "webp", "gif", "heic", "bmp", "svg")),
-    VIDEOS("Videos", setOf("mp4", "mkv", "mov", "webm", "avi", "3gp")),
-    AUDIO("Audio", setOf("mp3", "flac", "wav", "ogg", "m4a", "aac", "opus")),
-    DOCUMENTS("Documents", setOf("pdf", "doc", "docx", "txt", "md", "xls", "xlsx", "csv", "ppt", "pptx", "json", "xml", "log")),
-    ARCHIVES("Archives", setOf("zip", "rar", "7z", "tar", "gz", "xz", "bz2")),
-    APKS("APKs", setOf("apk", "xapk", "apks"))
+    IMAGES("Images", setOf("jpg", "jpeg", "png", "webp", "gif", "heic", "heif", "avif", "dng", "bmp", "svg")),
+    VIDEOS("Videos", setOf("mp4", "mkv", "mov", "webm", "avi", "3gp", "flv", "wmv", "m4v", "ts")),
+    AUDIO("Audio", setOf("mp3", "flac", "wav", "ogg", "m4a", "aac", "opus", "wma", "amr")),
+    DOCUMENTS("Documents", setOf("pdf", "doc", "docx", "txt", "md", "xls", "xlsx", "csv", "ppt", "pptx", "json", "xml", "log", "rtf", "odt", "yaml", "yml", "ini", "conf", "env", "toml", "sh", "py", "kt", "java", "js", "ts", "html", "css", "sql")),
+    ARCHIVES("Archives", setOf("zip", "rar", "7z", "tar", "gz", "xz", "bz2", "jar", "zst")),
+    APKS("APKs", setOf("apk", "xapk", "apks", "apkm"))
 }
 
 data class CategorySummary(val category: FileCategory, val count: Int, val totalBytes: Long)
@@ -40,17 +41,105 @@ object AioRepository {
     fun getTrashDir(context: Context): File =
         File(context.filesDir, ".corefiles_trash").apply { mkdirs() }
 
-    suspend fun scanHome(): HomeSnapshot = withContext(Dispatchers.IO) {
+    private fun classifyExtension(ext: String): FileCategory? {
+        for (cat in FileCategory.entries) {
+            if (ext in cat.extensions) return cat
+        }
+        return null
+    }
+
+    private fun queryMediaStoreAll(
+        context: Context,
+        seenPaths: HashSet<String>,
+        recent: ArrayList<FileItem>,
+        buckets: Map<FileCategory, ArrayList<FileItem>>
+    ) {
+        val projection = arrayOf(
+            MediaStore.Files.FileColumns.DATA,
+            MediaStore.Files.FileColumns.DISPLAY_NAME,
+            MediaStore.Files.FileColumns.SIZE,
+            MediaStore.Files.FileColumns.DATE_MODIFIED,
+            MediaStore.Files.FileColumns.MIME_TYPE
+        )
+        val uris = listOf(
+            MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+            MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
+            MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
+            MediaStore.Files.getContentUri("external")
+        )
+
+        for (uri in uris) {
+            try {
+                context.contentResolver.query(
+                    uri,
+                    projection,
+                    null,
+                    null,
+                    "${MediaStore.Files.FileColumns.DATE_MODIFIED} DESC"
+                )?.use { cursor ->
+                    val dataIdx = cursor.getColumnIndex(MediaStore.Files.FileColumns.DATA)
+                    val nameIdx = cursor.getColumnIndex(MediaStore.Files.FileColumns.DISPLAY_NAME)
+                    val sizeIdx = cursor.getColumnIndex(MediaStore.Files.FileColumns.SIZE)
+                    val dateIdx = cursor.getColumnIndex(MediaStore.Files.FileColumns.DATE_MODIFIED)
+                    val mimeIdx = cursor.getColumnIndex(MediaStore.Files.FileColumns.MIME_TYPE)
+
+                    while (cursor.moveToNext()) {
+                        val path = if (dataIdx >= 0) cursor.getString(dataIdx) else null
+                        if (path.isNullOrBlank()) continue
+                        if (!seenPaths.add(path)) continue
+
+                        val f = File(path)
+                        if (!f.exists() || f.isDirectory) continue
+
+                        val name = (if (nameIdx >= 0) cursor.getString(nameIdx) else null)?.takeIf { it.isNotBlank() } ?: f.name
+                        if (name.startsWith(".")) continue
+
+                        val size = (if (sizeIdx >= 0) cursor.getLong(sizeIdx) else 0L).let { if (it > 0L) it else f.length() }
+                        val modSec = if (dateIdx >= 0) cursor.getLong(dateIdx) else 0L
+                        val modMs = if (modSec > 0L) modSec * 1000L else f.lastModified()
+                        val ext = f.extension.lowercase(Locale.ROOT)
+                        val mime = if (mimeIdx >= 0) cursor.getString(mimeIdx).orEmpty().lowercase(Locale.ROOT) else ""
+
+                        val category = classifyExtension(ext) ?: when {
+                            mime.startsWith("image/") -> FileCategory.IMAGES
+                            mime.startsWith("video/") -> FileCategory.VIDEOS
+                            mime.startsWith("audio/") -> FileCategory.AUDIO
+                            mime == "application/pdf" || mime.startsWith("text/") -> FileCategory.DOCUMENTS
+                            mime == "application/vnd.android.package-archive" -> FileCategory.APKS
+                            mime.contains("zip") || mime.contains("rar") || mime.contains("7z") || mime.contains("tar") || mime.contains("gzip") -> FileCategory.ARCHIVES
+                            else -> null
+                        }
+
+                        val item = FileItem(f, name, path, false, size, 0, modMs, ext)
+                        recent.add(item)
+                        if (category != null) {
+                            buckets[category]?.add(item)
+                        }
+                    }
+                }
+            } catch (_: Exception) {
+                // Continue with remaining URIs and filesystem fallback
+            }
+        }
+    }
+
+    suspend fun scanHome(context: Context): HomeSnapshot = withContext(Dispatchers.IO) {
         val root = FileRepository.rootDir
         val stats = FileRepository.getStorageStats()
-        val recent = ArrayList<FileItem>(256)
-        val buckets = FileCategory.entries.associateWith { ArrayList<FileItem>(64) }
-        var visited = 0
-        val maxVisit = 1800
+        val seenPaths = HashSet<String>(4096)
+        val recent = ArrayList<FileItem>(2048)
+        val buckets = FileCategory.entries.associateWith { ArrayList<FileItem>(256) }
 
+        // 1. Primary: Query Android MediaStore (fast, complete across DCIM, Pictures, Movies, Download, WhatsApp, etc.)
+        queryMediaStoreAll(context, seenPaths, recent, buckets)
+
+        // 2. Supplement: Deep filesystem walk including Android/media (skips restricted Android/data & Android/obb)
+        var visited = 0
+        val maxVisit = 20000
         fun walk(dir: File, depth: Int) {
-            if (depth > 3 || visited >= maxVisit) return
-            if (dir.name == "Android" && depth == 1) return
+            if (depth > 6 || visited >= maxVisit) return
+            val abs = dir.absolutePath
+            if (abs.endsWith("/Android/data") || abs.endsWith("/Android/obb")) return
             if (dir.name.startsWith(".") && depth > 0) return
             val children = dir.listFiles() ?: return
             for (f in children) {
@@ -60,15 +149,13 @@ object AioRepository {
                 if (f.isDirectory) {
                     walk(f, depth + 1)
                 } else {
+                    val path = f.absolutePath
+                    if (!seenPaths.add(path)) continue
                     val ext = f.extension.lowercase(Locale.ROOT)
-                    val item = FileItem(f, f.name, f.absolutePath, false, f.length(), 0, f.lastModified(), ext)
+                    val item = FileItem(f, f.name, path, false, f.length(), 0, f.lastModified(), ext)
                     recent.add(item)
-                    for (cat in FileCategory.entries) {
-                        if (ext in cat.extensions) {
-                            buckets[cat]?.add(item)
-                            break
-                        }
-                    }
+                    val cat = classifyExtension(ext)
+                    if (cat != null) buckets[cat]?.add(item)
                 }
             }
         }
@@ -77,7 +164,7 @@ object AioRepository {
 
         HomeSnapshot(
             stats = stats,
-            recentFiles = recent.sortedByDescending { it.lastModified }.take(12),
+            recentFiles = recent.sortedByDescending { it.lastModified }.take(16),
             categories = FileCategory.entries.map { cat ->
                 val list = buckets[cat].orEmpty()
                 CategorySummary(cat, list.size, list.sumOf { it.sizeBytes })
@@ -94,8 +181,9 @@ object AioRepository {
         var visited = 0
 
         fun walk(dir: File, depth: Int) {
-            if (depth > 3 || visited > 1800) return
-            if (dir.name == "Android" && depth == 1) return
+            if (depth > 6 || visited > 15000) return
+            val abs = dir.absolutePath
+            if (abs.endsWith("/Android/data") || abs.endsWith("/Android/obb")) return
             if (dir.name.startsWith(".") && depth > 0) return
             val children = dir.listFiles() ?: return
             if (depth > 0 && children.isEmpty()) {
@@ -103,7 +191,7 @@ object AioRepository {
                 return
             }
             for (f in children) {
-                if (visited++ > 1800) break
+                if (visited++ > 15000) break
                 if (f.name.startsWith(".")) continue
                 if (f.isDirectory) {
                     walk(f, depth + 1)
